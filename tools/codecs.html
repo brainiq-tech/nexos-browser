@@ -1,0 +1,8 @@
+<!doctype html><title>probing</title><script>
+// Which video and sound formats this build plays (CI: our own Chromium
+// build must have H.264 and AAC; the public one doesn't).
+const t = {vp9: 'video/webm; codecs="vp9"', av1: 'video/mp4; codecs="av01.0.08M.08"',
+  h264: 'video/mp4; codecs="avc1.42E01E"', opus: 'audio/webm; codecs="opus"',
+  aac: 'audio/mp4; codecs="mp4a.40.2"'};
+document.title = 'codecs ' + Object.keys(t).map(k => k + '=' + (MediaSource.isTypeSupported(t[k]) ? 'Y' : 'n')).join(' ');
+</script>

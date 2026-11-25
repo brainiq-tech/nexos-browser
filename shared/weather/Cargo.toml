@@ -1,0 +1,13 @@
+[package]
+name = "nexos-weather"
+description = "The Weather app's engine: Open-Meteo request paths, a small JSON parser, places and forecasts, and the saved forecast the desktop widget reads"
+version.workspace = true
+edition.workspace = true
+
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

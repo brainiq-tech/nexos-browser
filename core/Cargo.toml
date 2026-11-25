@@ -1,0 +1,14 @@
+[package]
+name = "nexb-core"
+authors = ["BrainIQ (https://brainiq.tech); designed and developed by Aqedion"]
+description = "NexOS Browser core: tabs, the address bar (address or search), and the rendering-engine adapter interface. No engine or OS code."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+psl = "=2.1.247"
+nexos-vault = { path = "../shared/vault" }
+getrandom = "0.3"
+zeroize = "1"

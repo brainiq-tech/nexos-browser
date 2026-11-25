@@ -1,0 +1,14 @@
+# Builds NexOS Browser.app from the release program: CEF's framework and
+# the five Helper apps Chromium needs (the cef crate's bundler). macOS only.
+[package]
+name = "nexos-browser-bundler"
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "BSD-3-Clause"
+
+[dependencies]
+cef = { version = "=156.3.0", features = ["build-util"] }
+semver = "1"
+
+[workspace]

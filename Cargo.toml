@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+members = ["core", "ui", "assist", "app", "shared/paint", "shared/weather", "shared/infer", "shared/gguf", "shared/vault"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "BSD-3-Clause"
+publish = false
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+missing_debug_implementations = "warn"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+# The AI engine is far too slow unoptimised, even while developing.
+[profile.dev.package.nexos-infer]
+opt-level = 3
+[profile.dev.package.nexos-gguf]
+opt-level = 3

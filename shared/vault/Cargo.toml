@@ -1,0 +1,16 @@
+[package]
+name = "nexos-vault"
+description = "The Files vault: a password-derived key (Argon2id) and per-file XChaCha20-Poly1305 encryption, from vetted RustCrypto crates (no home-made crypto)"
+version.workspace = true
+edition.workspace = true
+
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
+chacha20poly1305 = { version = "=0.10.1", default-features = false, features = ["alloc"] }
+zeroize = { version = "1", default-features = false }

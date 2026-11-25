@@ -1,0 +1,48 @@
+# Builds NexOS Browser for Windows and stages it in target\package\windows:
+#   nexos-browser.exe  CEF's bootstrap (it starts the browser inside
+#                      Chromium's sandbox)
+#   nexos-browser.dll  the browser itself, loaded by the bootstrap
+#   CEF's runtime files, the lists, the licence.
+# Then builds the installer with Inno Setup (installer.iss).
+$ErrorActionPreference = "Stop"
+Set-Location (Join-Path $PSScriptRoot "..\..")
+if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $env:LOCALAPPDATA "nexos\cef" }
+
+cargo build --release --locked -p nexos-browser
+# The same code as a DLL, for the bootstrap.
+cargo rustc --release --locked -p nexos-browser --lib --crate-type cdylib
+
+$rel = "target\release"
+$out = "target\package\windows"
+if (Test-Path $out) { Remove-Item -Recurse -Force $out }
+New-Item -ItemType Directory -Force $out | Out-Null
+
+# CEF's runtime (cef-dll-sys copies it next to the program).
+$runtime = @("libcef.dll", "chrome_elf.dll", "d3dcompiler_47.dll", "dxcompiler.dll", "dxil.dll",
+             "libEGL.dll", "libGLESv2.dll", "vk_swiftshader.dll", "vk_swiftshader_icd.json",
+             "vulkan-1.dll", "v8_context_snapshot.bin", "icudtl.dat", "resources.pak",
+             "chrome_100_percent.pak", "chrome_200_percent.pak")
+foreach ($f in $runtime) {
+  if (Test-Path "$rel\$f") { Copy-Item "$rel\$f" $out }
+}
+Copy-Item -Recurse "$rel\locales" "$out\locales"
+
+# The bootstrap from the CEF distribution, named after the program; it
+# loads the DLL with the same name.
+$boot = Get-ChildItem -Recurse -Filter "bootstrap.exe" $env:CEF_PATH | Select-Object -First 1
+if (-not $boot) { throw "bootstrap.exe isn't in the CEF distribution at $env:CEF_PATH" }
+Copy-Item $boot.FullName "$out\nexos-browser.exe"
+Copy-Item "$rel\nexos_browser.dll" "$out\nexos-browser.dll"
+
+bash packaging/fetch-lists.sh "$out/filters"
+Copy-Item LICENSE "$out\LICENSE.txt"
+
+# The icon, from the PNG.
+python -c "from PIL import Image; Image.open('packaging/linux/nexos-browser.png').save('target/package/nexos-browser.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+
+$version = (cargo metadata --no-deps --format-version 1 | ConvertFrom-Json).packages |
+  Where-Object { $_.name -eq "nexos-browser" } | Select-Object -ExpandProperty version
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$version" "/DSource=$((Resolve-Path $out).Path)" `
+  "/DIcon=$((Resolve-Path 'target\package\nexos-browser.ico').Path)" "/O$((Resolve-Path 'target\package').Path)" `
+  "packaging\windows\installer.iss"
+Write-Host "Installer: target\package\NexOS-Browser-Setup-$version.exe"

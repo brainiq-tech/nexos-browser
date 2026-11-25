@@ -1,0 +1,11 @@
+# AppArmor profile for NexOS Browser (Ubuntu 23.10 and later restrict
+# unprivileged user namespaces, which Chromium's sandbox needs). Like the
+# profiles Ubuntu ships for Chrome and Brave, it only allows `userns` for
+# the browser's own program; it confines nothing else.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile nexos-browser /opt/nexos-browser/nexos-browser flags=(unconfined) {
+  userns,
+  include if exists <local/nexos-browser>
+}

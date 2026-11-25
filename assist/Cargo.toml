@@ -1,0 +1,10 @@
+[package]
+name = "nexb-assist"
+authors = ["BrainIQ (https://brainiq.tech); designed and developed by Aqedion"]
+description = "NexOS AI in the browser: summaries, answers and comparisons drawn from the page itself (extractive, on this computer, never made up)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]

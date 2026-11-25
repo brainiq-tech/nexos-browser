@@ -1,0 +1,12 @@
+[package]
+name = "nexb-ui"
+authors = ["BrainIQ (https://brainiq.tech); designed and developed by Aqedion"]
+description = "NexOS Browser UI: the window frame, tab strip and toolbar, drawn into pixels the same way on every system"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+nexb-core = { path = "../core" }
+nexos-paint = { path = "../shared/paint" }

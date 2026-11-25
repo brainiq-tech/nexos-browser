@@ -1,0 +1,50 @@
+[package]
+name = "nexos-browser"
+authors = ["BrainIQ (https://brainiq.tech); designed and developed by Aqedion"]
+description = "NexOS Browser: a standalone, privacy-first browser (Chromium via CEF) with its own UI, privacy engine and local AI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+name = "nexos_browser"
+path = "src/lib.rs"
+
+[[bin]]
+name = "nexos-browser"
+path = "src/main.rs"
+
+[dependencies]
+nexb-core = { path = "../core" }
+nexb-ui = { path = "../ui" }
+nexb-assist = { path = "../assist" }
+nexos-paint = { path = "../shared/paint" }
+cef = "=156.3.0"
+winit = "=0.30.13"
+softbuffer = "=0.4.8"
+chrono = { version = "=0.4.45", default-features = false, features = ["clock", "std"] }
+whoami = "=2.1.3"
+ureq = { version = "=3.5.1", features = ["socks-proxy"] }
+adblock = { version = "=0.13.5", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+arboard = { version = "=3.7.0", default-features = false, features = ["wayland-data-control"] }
+zeroize = "1"
+# The system's own file chooser (portal on Linux, native on Windows and macOS).
+rfd = "=0.15.4"
+# Checking downloaded AI models against their published SHA-256.
+sha2 = "=0.10.9"
+nexos-weather = { path = "../shared/weather" }
+# NexOS's own local inference engine (ADR-0015) and its model reader.
+nexos-infer = { path = "../shared/infer" }
+nexos-gguf = { path = "../shared/gguf" }
+
+# macOS: the framework loader and helpers' sandbox, and Chromium's
+# application methods (objc2, as the cef crate uses).
+[target.'cfg(target_os = "macos")'.dependencies]
+cef = { version = "=156.3.0", features = ["sandbox"] }
+objc2 = "0.6.3"
+
+# Windows: the sandbox, through CEF's bootstrap (the library is built as a
+# DLL that bootstrap.exe loads; see packaging/windows).
+[target.'cfg(windows)'.dependencies]
+cef = { version = "=156.3.0", features = ["sandbox"] }

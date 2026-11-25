@@ -1,0 +1,104 @@
+# NexOS Browser: builds the installers on GitHub's Linux, Windows and macOS
+# machines and publishes them as a beta (pre-release).
+#
+# Start it by pushing a tag like browser-v0.1.0-beta.1, or by hand
+# ("Run workflow" on the Actions tab; then the files are only kept as
+# workflow artifacts).
+#
+# Publishing to a separate public repository (so testers can download
+# while the source stays private): set the repository variable
+# RELEASE_REPO (owner/name) and the secret RELEASE_TOKEN (a fine-grained
+# token with "Contents: write" on that repository).
+name: NexOS Browser release
+
+on:
+  push:
+    tags: ["browser-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, name: linux-x86_64 }
+          - { os: windows-2022, name: windows-x86_64 }
+          - { os: macos-14, name: macos-arm64 }
+          - { os: macos-13, name: macos-x86_64 }
+    runs-on: ${{ matrix.os }}
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache CEF
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-156.0.15-${{ matrix.name }}
+
+      - name: Linux build tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libxkbcommon-dev libwayland-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev libdbus-1-dev
+
+      - name: Windows build tools
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          python -m pip install --quiet pillow
+
+      - name: Build and package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          packaging/linux/package.sh
+          v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print([p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="nexos-browser"][0])')
+          tar czf "target/package/NexOS-Browser-$v-linux-x86_64.tar.gz" -C target/package nexos-browser
+
+      - name: Build and package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: packaging/windows/package.ps1
+
+      - name: Build and package (macOS)
+        if: runner.os == 'macOS'
+        run: packaging/macos/package.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexos-browser-${{ matrix.name }}
+          path: |
+            target/package/*.tar.gz
+            target/package/*.exe
+            target/package/*.dmg
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/browser-v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums
+        run: cd dist && sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - name: Publish the beta
+        uses: softprops/action-gh-release@v2
+        with:
+          prerelease: true
+          name: NexOS Browser ${{ github.ref_name }} (beta)
+          body: |
+            A beta of NexOS Browser by BrainIQ. Install guide and how to report problems:
+            see the beta page. Builds aren't code-signed yet: Windows SmartScreen and macOS
+            Gatekeeper will ask before opening them the first time.
+          files: dist/*
+          repository: ${{ vars.RELEASE_REPO || github.repository }}
+          token: ${{ secrets.RELEASE_TOKEN || github.token }}

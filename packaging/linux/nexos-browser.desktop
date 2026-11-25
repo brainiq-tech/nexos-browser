@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=NexOS Browser
+GenericName=Web Browser
+Comment=Browse Freely. Stay Private. Think Smarter. By BrainIQ.
+Exec=/opt/nexos-browser/nexos-browser %U
+Icon=nexos-browser
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true
+StartupWMClass=nexos-browser
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=/opt/nexos-browser/nexos-browser
