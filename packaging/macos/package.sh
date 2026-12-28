@@ -12,6 +12,8 @@ if [[ -z "${CEF_PATH:-}" && -f "$HOME/.cache/nexos/cef-codecs/archive.json" ]]; 
   export CEF_PATH="$HOME/.cache/nexos/cef-codecs"
 fi
 export CEF_PATH="${CEF_PATH:-$HOME/.cache/nexos/cef}"
+# The oldest macOS this Chromium supports, whatever this Mac runs.
+export MACOSX_DEPLOYMENT_TARGET="13.0"
 cargo build --release --locked -p nexos-browser
 version=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print([p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="nexos-browser"][0])')
 arch=$(uname -m)
