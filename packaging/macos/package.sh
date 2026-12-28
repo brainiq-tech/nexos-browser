@@ -39,6 +39,7 @@ mv "$out/nexos-browser.app" "$out/NexOS Browser.app"
 # then lists it in Settings → Desktop & Dock → Default web browser).
 pl="$out/NexOS Browser.app/Contents/Info.plist"
 pb=/usr/libexec/PlistBuddy
+"$pb" -c "Set :LSMinimumSystemVersion $MACOSX_DEPLOYMENT_TARGET" "$pl"
 "$pb" -c "Add :CFBundleURLTypes array" \
       -c "Add :CFBundleURLTypes:0 dict" \
       -c "Add :CFBundleURLTypes:0:CFBundleURLName string Web site URL" \
