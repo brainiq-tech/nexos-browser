@@ -1,0 +1,41 @@
+# Builds NexOS Browser for one kind of Mac, installs it and opens it
+# (called by browser-release.yml).
+name: Build for Mac
+
+on:
+  workflow_call:
+    inputs:
+      os: { type: string, required: true }
+      name: { type: string, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.os }}
+    timeout-minutes: 90
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Build and package
+        run: packaging/ci-run.sh packaging/macos/package.sh
+
+      - name: Install and open it
+        run: |
+          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" target/package/*.dmg
+          cp -R "$RUNNER_TEMP/dmg/NexOS Browser.app" /Applications/
+          hdiutil detach "$RUNNER_TEMP/dmg"
+          codesign --verify --deep --strict "/Applications/NexOS Browser.app"
+          packaging/ci-run.sh python3 packaging/smoke.py "/Applications/NexOS Browser.app/Contents/MacOS/nexos-browser"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nexos-browser-${{ inputs.name }}
+          path: target/package/*.dmg
+          if-no-files-found: error

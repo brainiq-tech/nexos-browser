@@ -26,57 +26,78 @@ defaults:
     shell: bash
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { os: ubuntu-24.04, name: linux-x86_64 }
-          - { os: macos-26, name: macos-arm64 }
-          - { os: macos-15-intel, name: macos-x86_64 }
-    runs-on: ${{ matrix.os }}
+  linux:
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
 
       - name: Linux build tools
-        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build libxkbcommon-dev libxkbcommon-x11-0 libwayland-dev libx11-xcb-dev libxcursor-dev libxrandr-dev libxi-dev libdbus-1-dev xvfb
 
-      - name: Build and package (Linux)
-        if: runner.os == 'Linux'
+      - name: Build and package
         run: |
           packaging/ci-run.sh packaging/linux/package.sh
           v=$(cargo metadata --no-deps --format-version 1 | python3 -c 'import json,sys; print([p["version"] for p in json.load(sys.stdin)["packages"] if p["name"]=="nexos-browser"][0])')
           tar czf "target/package/NexOS-Browser-$v-linux-x86_64.tar.gz" -C target/package nexos-browser
 
-      - name: Install and open it (Linux)
-        if: runner.os == 'Linux'
+      - name: Install and open it
         run: |
           mkdir "$RUNNER_TEMP/try" && tar xzf target/package/*.tar.gz -C "$RUNNER_TEMP/try"
           sudo "$RUNNER_TEMP/try/nexos-browser/install.sh"
           packaging/ci-run.sh xvfb-run -a -s "-screen 0 1440x900x24" python3 packaging/smoke.py /opt/nexos-browser/nexos-browser
 
-      - name: Build and package (macOS)
-        if: runner.os == 'macOS'
-        run: packaging/ci-run.sh packaging/macos/package.sh
-
-      - name: Install and open it (macOS)
-        if: runner.os == 'macOS'
-        run: |
-          hdiutil attach -nobrowse -mountpoint "$RUNNER_TEMP/dmg" target/package/*.dmg
-          cp -R "$RUNNER_TEMP/dmg/NexOS Browser.app" /Applications/
-          hdiutil detach "$RUNNER_TEMP/dmg"
-          codesign --verify --deep --strict "/Applications/NexOS Browser.app"
-          packaging/ci-run.sh python3 packaging/smoke.py "/Applications/NexOS Browser.app/Contents/MacOS/nexos-browser"
-
       - uses: actions/upload-artifact@v4
         with:
-          name: nexos-browser-${{ matrix.name }}
-          path: |
-            target/package/*.tar.gz
-            target/package/*.dmg
+          name: nexos-browser-linux-x86_64
+          path: target/package/*.tar.gz
           if-no-files-found: error
+
+  # GitHub sometimes has no Mac free and drops the job after 15 minutes: each
+  # Mac build gets up to four tries, without repeating the others.
+  mac-arm64-1:
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-26, name: macos-arm64 }
+
+  mac-arm64-2:
+    needs: mac-arm64-1
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-arm64-1.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-26, name: macos-arm64 }
+
+  mac-arm64-3:
+    needs: mac-arm64-2
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-arm64-2.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-26, name: macos-arm64 }
+
+  mac-arm64-4:
+    needs: mac-arm64-3
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-arm64-3.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-26, name: macos-arm64 }
+
+  mac-x86_64-1:
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-15-intel, name: macos-x86_64 }
+
+  mac-x86_64-2:
+    needs: mac-x86_64-1
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-x86_64-1.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-15-intel, name: macos-x86_64 }
+
+  mac-x86_64-3:
+    needs: mac-x86_64-2
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-x86_64-2.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-15-intel, name: macos-x86_64 }
+
+  mac-x86_64-4:
+    needs: mac-x86_64-3
+    if: ${{ !cancelled() && !contains(fromJSON('["success","skipped"]'), needs.mac-x86_64-3.result) }}
+    uses: ./.github/workflows/build-mac.yml
+    with: { os: macos-15-intel, name: macos-x86_64 }
 
   windows:
     runs-on: windows-2022
@@ -104,8 +125,8 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [build, windows]
-    if: ${{ !cancelled() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/browser-v') }}
+    needs: [linux, windows, mac-arm64-1, mac-arm64-2, mac-arm64-3, mac-arm64-4, mac-x86_64-1, mac-x86_64-2, mac-x86_64-3, mac-x86_64-4]
+    if: ${{ !cancelled() && needs.linux.result == 'success' && (needs.mac-arm64-1.result == 'success' || needs.mac-arm64-2.result == 'success' || needs.mac-arm64-3.result == 'success' || needs.mac-arm64-4.result == 'success') && (needs.mac-x86_64-1.result == 'success' || needs.mac-x86_64-2.result == 'success' || needs.mac-x86_64-3.result == 'success' || needs.mac-x86_64-4.result == 'success') && startsWith(github.ref, 'refs/tags/browser-v') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
