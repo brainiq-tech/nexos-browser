@@ -280,7 +280,7 @@ pub fn cosmetic_css(url: &str) -> String {
 }
 
 /// Chromium's resource type (CEF's numbering) as adblock names it.
-pub fn kind(t: u32) -> &'static str {
+pub fn kind(t: i64) -> &'static str {
     match t {
         0 => "main_frame",
         1 => "sub_frame",

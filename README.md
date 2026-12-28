@@ -134,8 +134,7 @@ Every protection is reported only when it's really in effect: the privacy strip,
 - **macOS:** `packaging/macos/package.sh` makes `NexOS-Browser-<version>-<arch>.dmg`.
   - The app bundle includes CEF's framework and its five Helper apps.
   - It's signed locally only, until there's an Apple Developer account.
-- **On GitHub:** `.github/workflows/browser-release.yml` builds all four (Linux; Windows; macOS on Apple Silicon and Intel) on a `browser-v*` tag and publishes a beta pre-release with SHA-256 sums.
-- **Status:** the Windows and macOS builds haven't been run yet (they need those systems). Expect a few rounds of fixes on the first GitHub runs.
+- **On GitHub:** `.github/workflows/browser-release.yml` builds Linux and macOS (Apple Silicon and Intel) on a `browser-v*` tag, installs and opens each one, and publishes a beta with SHA-256 sums. Windows is added when it builds too; it never holds the others back. Pushing to the `release-test` branch does the same without publishing.
 
 ## Roadmap
 

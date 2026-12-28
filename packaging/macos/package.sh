@@ -54,6 +54,7 @@ pb=/usr/libexec/PlistBuddy
 res="$out/NexOS Browser.app/Contents/Resources"
 packaging/fetch-lists.sh "$res/filters"
 cp LICENSE "$res/LICENSE.txt"
+python3 packaging/licences.py "$res/licences"
 
 # A local signature (Apple Silicon runs nothing unsigned).
 codesign --force --deep --sign - "$out/NexOS Browser.app"

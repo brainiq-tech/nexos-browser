@@ -618,7 +618,7 @@ wrap_resource_request_handler! {
                 if source.is_empty() {
                     source = CefString::from(&r.referrer_url()).to_string();
                 }
-                let kind = crate::blocker::kind(r.resource_type().get_raw());
+                let kind = crate::blocker::kind(i64::from(r.resource_type().get_raw()));
                 let page_site = nexb_core::privacy::host(if kind == "main_frame" { &url } else { &source })
                     .map(|h| nexb_core::privacy::site(&h))
                     .unwrap_or_default();

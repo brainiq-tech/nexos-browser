@@ -5,6 +5,8 @@
 #   CEF's runtime files, the lists, the licence.
 # Then builds the installer with Inno Setup (installer.iss).
 $ErrorActionPreference = "Stop"
+# A program that fails (cargo, ISCC…) stops the script too (PowerShell 7.4).
+$PSNativeCommandUseErrorActionPreference = $true
 Set-Location (Join-Path $PSScriptRoot "..\..")
 if (-not $env:CEF_PATH) { $env:CEF_PATH = Join-Path $env:LOCALAPPDATA "nexos\cef" }
 
@@ -34,8 +36,9 @@ if (-not $boot) { throw "bootstrap.exe isn't in the CEF distribution at $env:CEF
 Copy-Item $boot.FullName "$out\nexos-browser.exe"
 Copy-Item "$rel\nexos_browser.dll" "$out\nexos-browser.dll"
 
-bash packaging/fetch-lists.sh "$out/filters"
+bash packaging/fetch-lists.sh ("$out/filters" -replace "\\", "/")
 Copy-Item LICENSE "$out\LICENSE.txt"
+python packaging/licences.py "$out/licences"
 
 # The icon, from the PNG.
 python -c "from PIL import Image; Image.open('packaging/linux/nexos-browser.png').save('target/package/nexos-browser.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
