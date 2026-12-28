@@ -372,20 +372,24 @@ impl Ui {
                 let before = self.chrome.find_query.text.clone();
                 self.edit(ev, ctrl);
                 self.chrome.focus = Focus::Find;
-                let q = self.chrome.find_query.text.clone();
-                if q != before
-                    && let Some(v) = self.active_view()
-                {
-                    if q.is_empty() {
-                        self.engine.stop_find(v);
-                        self.chrome.find = Some(FindBar::default());
-                    } else {
-                        self.engine.find(v, &q, true, false);
-                    }
+                if self.chrome.find_query.text != before {
+                    self.find_changed();
                 }
             }
         }
         self.dirty = true;
+    }
+
+    /// Finds the find bar's text, after it changed.
+    pub(crate) fn find_changed(&mut self) {
+        let q = self.chrome.find_query.text.clone();
+        let Some(v) = self.active_view() else { return };
+        if q.is_empty() {
+            self.engine.stop_find(v);
+            self.chrome.find = Some(FindBar::default());
+        } else {
+            self.engine.find(v, &q, true, false);
+        }
     }
 
     // Zoom.

@@ -953,6 +953,14 @@ pub(crate) fn field_text(
     placeholder: &str,
     size: f32,
 ) {
+    // What an input method is composing shows at the cursor, underlined.
+    let composing = focused && !c.preedit.is_empty();
+    let mut with = field.clone();
+    if composing {
+        with.insert(&c.preedit);
+    }
+    let start = with.cursor.saturating_sub(c.preedit.chars().count());
+    let field = &with;
     if field.text.is_empty() {
         label(
             font,
@@ -963,6 +971,7 @@ pub(crate) fn field_text(
             if focused { alpha(MUTED, 150) } else { MUTED },
         );
         if focused {
+            c.caret.set(Some((r.x, r.y, r.h)));
             b.fill(
                 Rect::new(r.x, r.y + r.h / 4, c.px(2).max(1), r.h / 2),
                 ACCENT,
@@ -999,6 +1008,15 @@ pub(crate) fn field_text(
     let lm = font.line(size);
     let base = r.y + (r.h + lm.ascent - lm.descent) / 2;
     font.draw(b, (r.x - shift, base), &shown, size, TEXT, r);
+    if focused {
+        c.caret.set(Some((r.x + cw - shift, r.y, r.h)));
+    }
+    if composing {
+        let from: String = s.chars().take(start).collect();
+        let x0 = (font.measure(&from, size) - shift).max(0);
+        let line = Rect::new(r.x + x0, r.y + r.h * 3 / 4, cw - shift - x0, c.px(1).max(1));
+        b.fill(line, TEXT);
+    }
     if focused && sel.is_none() {
         b.fill(
             Rect::new(r.x + cw - shift, r.y + r.h / 4, c.px(2).max(1), r.h / 2),

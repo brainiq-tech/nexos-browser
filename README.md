@@ -104,6 +104,7 @@ Every protection is reported only when it's really in effect: the privacy strip,
 - **Right-click a page** for links, images and videos (open, save, copy), editing (undo, cut, copy, paste), searching the selection, find, print, Save as PDF, and the page source.
 - **Find in page** (Ctrl+F): a match count, next and previous (Enter, Shift+Enter, F3, Ctrl+G).
 - **Zoom:** Ctrl + and Ctrl − zoom, Ctrl 0 resets. Zoom is remembered per site, but not for private tabs, and the badge in the address bar resets it.
+- **Typing with an input method** (Marathi, Hindi, Japanese…): works in pages and in the browser's own fields. The browser's own interface draws Devanagari with joined letters; other non-Latin scripts show only in pages so far.
 - **Full screen:** F11 for the browser, and videos going full screen. Esc leaves.
 - **Print** (Ctrl+P) makes a PDF and opens it in the system's PDF viewer, which prints. **Save as PDF** puts it in Downloads. PDFs open in the browser's own viewer.
 - **Page dialogs** (alert, confirm, prompt, "leave this page?") are drawn by the browser, one at a time, for that tab only. Pages can't write their own "leave" text.

@@ -197,6 +197,11 @@ impl Ui {
             self.edit(ev, ctrl);
             self.chrome.focus = Focus::SettingField(k as u8);
         }
+        self.setting_field_changed(k);
+    }
+
+    /// Keeps text setting `k`, if it's usable.
+    pub(crate) fn setting_field_changed(&mut self, k: usize) {
         let v = self.chrome.setting_fields[k].text.trim().to_string();
         let ok = match k {
             0 => v.is_empty() || (v.contains("%s") && store::remembered(&v.replace("%s", "x"))),

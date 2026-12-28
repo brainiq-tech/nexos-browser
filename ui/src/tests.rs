@@ -256,7 +256,11 @@ fn the_dashboard_opens_under_the_shield() {
         ..Default::default()
     });
     let t = tabs();
-    let l = dashboard::layout(&c);
+    let d = c.dashboard.clone().unwrap();
+    let l = dashboard::layout(&c, &d);
+    // No site, no switch: a shorter card.
+    let short = dashboard::layout(&c, &Dashboard::default());
+    assert!(short.card.h < l.card.h);
     assert!(l.card.right() <= c.width);
     assert_eq!(
         c.hit(&t, false, l.toggle.x + 10, l.toggle.y + 10),

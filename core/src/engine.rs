@@ -78,6 +78,14 @@ pub enum Input {
         text: String,
         mods: Mods,
     },
+    /// An input method is composing `text`; its cursor is after `cursor`
+    /// UTF-16 units. Empty: nothing any more.
+    Compose {
+        text: String,
+        cursor: u32,
+    },
+    /// Text an input method finished.
+    Commit(String),
     Focus(bool),
 }
 
@@ -130,6 +138,8 @@ pub enum Event {
     Pointer(ViewId, Pointer),
     /// The page's tooltip under the pointer (empty: none).
     Tooltip(ViewId, String),
+    /// Where the text being composed is, in the page's pixels (x, y, height).
+    Caret(ViewId, i32, i32, i32),
     /// Where the link under the pointer goes (empty: none).
     Link(ViewId, String),
     /// The page asked to open a new tab or window (a link with

@@ -361,7 +361,7 @@ pub(crate) fn paint(
         // Who makes it, above the buttons.
         f.sans.draw_in(
             b,
-            Rect::new(x, l.next.y - c.px(34), tw, c.px(22)),
+            Rect::new(x, l.next.y - c.px(56), tw, c.px(22)),
             &format!(
                 "Produced by {} (brainiq.tech) · Designed and developed by {}",
                 nexb_core::PRODUCER,

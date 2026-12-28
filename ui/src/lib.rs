@@ -55,6 +55,8 @@ const TAB_MIN_W: i32 = 90;
 static INTER: &[u8] = include_bytes!("../../shared/fonts/Inter-Regular.ttf");
 static INTER_MEDIUM: &[u8] = include_bytes!("../../shared/fonts/Inter-Medium.ttf");
 static INTER_SEMIBOLD: &[u8] = include_bytes!("../../shared/fonts/Inter-SemiBold.ttf");
+static DEVA: &[u8] = include_bytes!("../../shared/fonts/NotoSansDevanagari-Regular.ttf");
+static DEVA_BOLD: &[u8] = include_bytes!("../../shared/fonts/NotoSansDevanagari-Bold.ttf");
 static SERIF: &[u8] = include_bytes!("../fonts/SourceSerif4.ttf");
 
 /// The fonts the UI draws with.
@@ -69,12 +71,16 @@ pub struct Fonts {
 
 impl Fonts {
     pub fn load() -> Fonts {
-        let f = |d| Font::from_bytes(d).expect("bundled font");
+        let f = |d, deva| {
+            Font::from_bytes(d)
+                .expect("bundled font")
+                .with_devanagari(deva)
+        };
         Fonts {
-            sans: f(INTER),
-            medium: f(INTER_MEDIUM),
-            bold: f(INTER_SEMIBOLD),
-            serif: f(SERIF),
+            sans: f(INTER, DEVA),
+            medium: f(INTER_MEDIUM, DEVA),
+            bold: f(INTER_SEMIBOLD, DEVA_BOLD),
+            serif: f(SERIF, DEVA),
         }
     }
 }
@@ -416,6 +422,11 @@ pub struct Chrome {
     pub reader: Option<Reader>,
     /// A transient message in the status bar.
     pub status: String,
+    /// What an input method is composing, shown in the focused text field.
+    pub preedit: String,
+    /// Where the focused field's cursor was last drawn (x, y, height), for
+    /// the input method's window.
+    pub caret: std::cell::Cell<Option<(i32, i32, i32)>>,
     /// Where the link under the pointer goes.
     pub link: String,
     /// A tooltip: its text, and where the pointer was.

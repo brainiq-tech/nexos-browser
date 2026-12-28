@@ -46,7 +46,7 @@ use nexb_ui::{Chrome, Dashboard, Favicon, Field, Focus, Fonts, Hit, HomeData, We
 use nexos_paint::pixel::Buffer;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{CursorIcon, ResizeDirection, Window, WindowId};
@@ -121,6 +121,10 @@ struct Ui {
     /// In the last full drawing, nothing of ours covered the page.
     page_clear: bool,
     page_pointer: Pointer,
+    /// Where text is composed in the page, and what the input method was
+    /// last told (allowed, place).
+    page_caret: Option<(i32, i32, i32)>,
+    ime_state: (bool, Option<(i32, i32, i32)>),
     /// Since when the pointer rests on what it's over, and whether its
     /// tooltip was already shown (or isn't wanted).
     hover_at: Instant,
@@ -799,6 +803,11 @@ impl Ui {
                         self.dirty = true;
                     }
                 }
+                Event::Caret(v, x, y, h) => {
+                    if self.shown(v) {
+                        self.page_caret = Some((x, y, h));
+                    }
+                }
                 Event::Link(v, t) => {
                     if self.shown(v) && self.chrome.link != t {
                         self.chrome.link = t;
@@ -1199,7 +1208,25 @@ impl Ui {
             ("Secure DNS", d1, d2),
             ("Dangerous sites", threats, lists_on),
         ];
+        let url = self.tabs.active().map_or("", |t| t.url.as_str());
+        let (place, note) = if url == nexb_core::HOME {
+            (
+                "The start page (kept on this computer)",
+                "Nothing loads from the network here",
+            )
+        } else if nexb_core::internal(url) {
+            (
+                "One of NexOS Browser's own pages",
+                "Nothing loads from the network here",
+            )
+        } else if url.starts_with("file:") {
+            ("A file on this computer", "This page isn't from a website")
+        } else {
+            ("Not a website", "This page has no site of its own")
+        };
         Dashboard {
+            place,
+            note,
             allowed: !site.is_empty() && blocker::is_allowed(&site),
             cookies_here: cef_engine::cookies_refused(&site),
             blocked_here: report.blocked,
@@ -1967,6 +1994,112 @@ impl Ui {
         Some(f.text.clone())
     }
 
+    /// The input method's news: text being composed, or finished.
+    fn ime(&mut self, e: Ime) {
+        // Not in the master password's box.
+        if self.chrome.master.is_some() {
+            return;
+        }
+        let page = self.ime_page();
+        match e {
+            Ime::Enabled => {}
+            Ime::Disabled => {
+                self.chrome.preedit.clear();
+                self.dirty = true;
+            }
+            Ime::Preedit(text, at) => {
+                if let Some(v) = page {
+                    let end = at.map_or(text.len(), |a| a.1);
+                    let cursor = text.get(..end).unwrap_or(&text).encode_utf16().count() as u32;
+                    self.engine.input(v, Input::Compose { text, cursor });
+                } else {
+                    if !text.is_empty() && self.on_home() && self.chrome.focus == Focus::Page {
+                        self.chrome.focus = Focus::HomeSearch;
+                    }
+                    self.chrome.preedit = text;
+                    self.dirty = true;
+                }
+            }
+            Ime::Commit(text) => {
+                self.chrome.preedit.clear();
+                if let Some(v) = page {
+                    self.engine.input(v, Input::Commit(text));
+                } else {
+                    self.type_text(&text);
+                }
+            }
+        }
+    }
+
+    /// The page an input method writes in (None: one of our own fields).
+    fn ime_page(&self) -> Option<ViewId> {
+        let c = &self.chrome;
+        let ours = c.focus != Focus::Page
+            || self.on_home()
+            || c.page.is_some()
+            || c.welcome.is_some()
+            || c.menu.is_some()
+            || c.dialog.is_some();
+        self.input_view().filter(|_| !ours)
+    }
+
+    /// Types `t` in the focused field of ours.
+    fn type_text(&mut self, t: &str) {
+        self.dirty = true;
+        if let Some(w) = self.chrome.welcome.as_mut() {
+            if w.step == welcome::PROFILE_STEP {
+                let f = if w.field == 0 {
+                    &mut w.name
+                } else {
+                    &mut w.email
+                };
+                f.insert(t);
+            }
+            return;
+        }
+        if self.on_home() && self.chrome.focus == Focus::Page {
+            self.chrome.focus = Focus::HomeSearch;
+        }
+        let focus = self.chrome.focus;
+        let Some(f) = self.field_mut(focus) else {
+            return;
+        };
+        f.insert(t);
+        match focus {
+            Focus::Address => self.update_suggestions(),
+            Focus::Find => self.find_changed(),
+            Focus::TabSearch => self.refresh_tab_search(),
+            Focus::GroupName => self.group_named(),
+            Focus::SettingField(k) => self.setting_field_changed(usize::from(k).min(2)),
+            _ => {}
+        }
+    }
+
+    /// Tells the input method where the text goes (its window opens there),
+    /// and keeps it off the master password's box.
+    fn place_ime(&mut self) {
+        let allowed = self.chrome.master.is_none();
+        let at = if self.ime_page().is_some() {
+            let p = self.chrome.page_rect();
+            self.page_caret.map(|(x, y, h)| (p.x + x, p.y + y, h))
+        } else {
+            self.chrome.caret.get()
+        };
+        if self.ime_state == (allowed, at) {
+            return;
+        }
+        if self.ime_state.0 != allowed {
+            self.window.set_ime_allowed(allowed);
+        }
+        self.ime_state = (allowed, at);
+        if let Some((x, y, h)) = at.filter(|_| allowed) {
+            self.window.set_ime_cursor_area(
+                PhysicalPosition::new(x, y),
+                winit::dpi::PhysicalSize::new(1, h.max(1)),
+            );
+        }
+    }
+
     fn key(&mut self, ev: &winit::event::KeyEvent, el: &ActiveEventLoop) {
         let down = ev.state == ElementState::Pressed;
         let m = self.mods;
@@ -2463,6 +2596,8 @@ fn make_ui(el: &ActiveEventLoop, common: Option<Common>, start_tabs: Vec<(String
         page_dirty: false,
         page_clear: false,
         page_pointer: Pointer::Default,
+        page_caret: None,
+        ime_state: (false, None),
         hover_at: Instant::now(),
         tip_done: false,
         chrome,
@@ -2954,6 +3089,7 @@ impl Ui {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => ui.key(&event, el),
+            WindowEvent::Ime(e) => ui.ime(e),
             WindowEvent::Focused(f) => {
                 if let Some(v) = ui.active_view() {
                     ui.engine
@@ -2990,6 +3126,7 @@ impl Ui {
             ui.poll_vault();
             ui.autolock_tick();
             ui.tip_tick();
+            ui.place_ime();
             ui.check_snapshot(el);
             if ui.dirty || ui.page_dirty {
                 ui.window.request_redraw();

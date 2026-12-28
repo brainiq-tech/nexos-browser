@@ -409,8 +409,14 @@ pub fn start(
 mod tests {
     use super::*;
 
+    /// The rules are shared by the whole program: one test at a time.
+    static RULES: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn blocks_listed_third_parties_and_counts_them() {
+        let _one = RULES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (e, n) = engine(&[String::from(
             "||ads.example^$third-party\n||tracker.test^\n@@||tracker.test/allowed.js\n",
         )]);
@@ -459,6 +465,9 @@ mod tests {
 
     #[test]
     fn element_hiding_for_a_site() {
+        let _one = RULES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let (e, n) = engine(&[String::from(
             "example.com##.ad-box\nexample.com###sponsor\nother.org##.x\n",
         )]);

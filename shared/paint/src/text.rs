@@ -1,9 +1,11 @@
 //! TrueType/OpenType text. `skrifa` (Google Fonts' fontations) reads the font
 //! and its glyph outlines; `ab_glyph_rasterizer` turns outlines into
 //! anti-aliased coverage. Glyphs are cached per size. Layout is a single line,
-//! left to right, without kerning (TD-027).
+//! left to right, without kerning (TD-027); Devanagari is shaped (its letters
+//! join and reorder) by `rustybuzz`.
 
 use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use ab_glyph_rasterizer::{Point, Rasterizer, point};
@@ -31,6 +33,8 @@ pub struct Font<'a> {
     font: FontRef<'a>,
     outlines: OutlineGlyphCollection<'a>,
     cache: BTreeMap<(u32, char), Glyph>,
+    /// For Devanagari, if given (`with_devanagari`).
+    joined: Option<Joined<'a>>,
 }
 
 impl core::fmt::Debug for Font<'_> {
@@ -163,6 +167,167 @@ fn ceil(v: f32) -> f32 {
     -floor(-v)
 }
 
+/// Draws one glyph of a font at `size`.
+fn raster(
+    font: &FontRef<'_>,
+    outlines: &OutlineGlyphCollection<'_>,
+    gid: GlyphId,
+    size: f32,
+) -> Glyph {
+    let size = size.clamp(0.0, MAX_SIDE);
+    let advance = font
+        .glyph_metrics(Size::new(size), LocationRef::default())
+        .advance_width(gid)
+        .unwrap_or(0.0);
+    let empty = Glyph {
+        xmin: 0,
+        ymax: 0,
+        width: 0,
+        height: 0,
+        advance,
+        coverage: Vec::new(),
+    };
+    let Some(outline) = outlines.get(gid) else {
+        return empty;
+    };
+    let settings = || DrawSettings::unhinted(Size::new(size), LocationRef::default());
+    let mut b = Bounds::default();
+    if outline.draw(settings(), &mut b).is_err() || !b.any {
+        return empty;
+    }
+    let (x0, y1) = (floor(b.min.0), ceil(b.max.1));
+    let w = (ceil(b.max.0) - x0).clamp(0.0, MAX_SIDE) as usize;
+    let h = (y1 - floor(b.min.1)).clamp(0.0, MAX_SIDE) as usize;
+    if w == 0 || h == 0 {
+        return empty;
+    }
+    let mut pen = Raster {
+        r: Rasterizer::new(w, h),
+        dx: x0,
+        top: y1,
+        start: point(0.0, 0.0),
+        at: point(0.0, 0.0),
+    };
+    if outline.draw(settings(), &mut pen).is_err() {
+        return empty;
+    }
+    let mut coverage = alloc::vec![0u8; w * h];
+    pen.r.for_each_pixel(|i, a| {
+        if let Some(px) = coverage.get_mut(i) {
+            *px = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+        }
+    });
+    Glyph {
+        xmin: x0 as i32,
+        ymax: y1 as i32,
+        width: w,
+        height: h,
+        advance,
+        coverage,
+    }
+}
+
+/// Devanagari (Marathi, Hindi, Sanskrit, Nepali), whose letters join.
+fn devanagari(c: char) -> bool {
+    matches!(c, '\u{900}'..='\u{97F}' | '\u{A8E0}'..='\u{A8FF}' | '\u{1CD0}'..='\u{1CFF}')
+}
+
+/// `text` cut into runs: Devanagari (true) or not.
+fn runs(text: &str) -> Vec<(bool, &str)> {
+    let mut out = Vec::new();
+    let (mut from, mut was) = (0, false);
+    for (i, c) in text.char_indices() {
+        // The joiners belong to the letters before them.
+        let is = devanagari(c) || (was && matches!(c, '\u{200C}' | '\u{200D}'));
+        if is != was {
+            if i > from {
+                out.push((was, &text[from..i]));
+            }
+            (from, was) = (i, is);
+        }
+    }
+    if from < text.len() {
+        out.push((was, &text[from..]));
+    }
+    out
+}
+
+/// A run's glyphs, placed: (glyph, x, y up) from the run's start, in pixels.
+#[derive(Clone, Default)]
+struct Shaped {
+    glyphs: Vec<(u32, f32, f32)>,
+    width: f32,
+}
+
+/// The font for Devanagari, with its shaped runs and glyphs.
+struct Joined<'a> {
+    face: rustybuzz::Face<'a>,
+    font: FontRef<'a>,
+    outlines: OutlineGlyphCollection<'a>,
+    cache: BTreeMap<(u32, u32), Glyph>,
+    shaped: BTreeMap<(u32, String), Shaped>,
+}
+
+impl Joined<'_> {
+    fn shape(&mut self, run: &str, size: f32) -> Shaped {
+        if self.shaped.len() >= CACHE_MAX {
+            self.shaped.clear();
+        }
+        let k = (key(size), String::from(run));
+        if let Some(s) = self.shaped.get(&k) {
+            return s.clone();
+        }
+        let mut b = rustybuzz::UnicodeBuffer::new();
+        b.push_str(run);
+        b.guess_segment_properties();
+        let g = rustybuzz::shape(&self.face, &[], b);
+        let scale = size / self.face.units_per_em() as f32;
+        let mut s = Shaped::default();
+        for (i, p) in g.glyph_infos().iter().zip(g.glyph_positions()) {
+            s.glyphs.push((
+                i.glyph_id,
+                s.width + p.x_offset as f32 * scale,
+                p.y_offset as f32 * scale,
+            ));
+            s.width += p.x_advance as f32 * scale;
+        }
+        self.shaped.insert(k, s.clone());
+        s
+    }
+
+    fn glyph(&mut self, id: u32, size: f32) -> &Glyph {
+        if self.cache.len() >= CACHE_MAX {
+            self.cache.clear();
+        }
+        let (font, outlines) = (&self.font, &self.outlines);
+        self.cache
+            .entry((key(size), id))
+            .or_insert_with(|| raster(font, outlines, GlyphId::new(id), size))
+    }
+}
+
+/// Puts a glyph on the pixels, its origin at (x, baseline y).
+fn blit(buf: &mut Buffer<'_>, g: &Glyph, x: f32, y: i32, color: u32, clip: Rect) {
+    let stride = buf.stride as usize;
+    let gx = floor(x + 0.5) as i32 + g.xmin;
+    let gy = y - g.ymax;
+    let area = Rect::new(gx, gy, g.width as i32, g.height as i32);
+    let Some(r) = area.intersect(&clip) else {
+        return;
+    };
+    for py in r.y..r.bottom() {
+        let src = &g.coverage[(py - gy) as usize * g.width..];
+        let row = py as usize * stride;
+        for px in r.x..r.right() {
+            let k = src[(px - gx) as usize];
+            if k != 0 {
+                let d = &mut buf.px[row + px as usize];
+                *d = over(fade(color, boost(k)), *d);
+            }
+        }
+    }
+}
+
 impl<'a> Font<'a> {
     /// Parses a TrueType/OpenType font.
     pub fn from_bytes(data: &'a [u8]) -> Option<Font<'a>> {
@@ -174,7 +339,24 @@ impl<'a> Font<'a> {
             font,
             outlines,
             cache: BTreeMap::new(),
+            joined: None,
         })
+    }
+
+    /// Draws Devanagari with the font in `data` (its letters joined).
+    #[must_use]
+    pub fn with_devanagari(mut self, data: &'a [u8]) -> Font<'a> {
+        if let (Some(face), Ok(font)) = (rustybuzz::Face::from_slice(data, 0), FontRef::new(data)) {
+            let outlines = font.outline_glyphs();
+            self.joined = Some(Joined {
+                face,
+                font,
+                outlines,
+                cache: BTreeMap::new(),
+                shaped: BTreeMap::new(),
+            });
+        }
+        self
     }
 
     /// Line metrics at `size` pixels.
@@ -191,59 +373,8 @@ impl<'a> Font<'a> {
     }
 
     fn rasterize(&self, c: char, size: f32) -> Glyph {
-        let size = size.clamp(0.0, MAX_SIDE);
         let gid = self.font.charmap().map(c).unwrap_or(GlyphId::NOTDEF);
-        let advance = self
-            .font
-            .glyph_metrics(Size::new(size), LocationRef::default())
-            .advance_width(gid)
-            .unwrap_or(0.0);
-        let empty = Glyph {
-            xmin: 0,
-            ymax: 0,
-            width: 0,
-            height: 0,
-            advance,
-            coverage: Vec::new(),
-        };
-        let Some(outline) = self.outlines.get(gid) else {
-            return empty;
-        };
-        let settings = || DrawSettings::unhinted(Size::new(size), LocationRef::default());
-        let mut b = Bounds::default();
-        if outline.draw(settings(), &mut b).is_err() || !b.any {
-            return empty;
-        }
-        let (x0, y1) = (floor(b.min.0), ceil(b.max.1));
-        let w = (ceil(b.max.0) - x0).clamp(0.0, MAX_SIDE) as usize;
-        let h = (y1 - floor(b.min.1)).clamp(0.0, MAX_SIDE) as usize;
-        if w == 0 || h == 0 {
-            return empty;
-        }
-        let mut pen = Raster {
-            r: Rasterizer::new(w, h),
-            dx: x0,
-            top: y1,
-            start: point(0.0, 0.0),
-            at: point(0.0, 0.0),
-        };
-        if outline.draw(settings(), &mut pen).is_err() {
-            return empty;
-        }
-        let mut coverage = alloc::vec![0u8; w * h];
-        pen.r.for_each_pixel(|i, a| {
-            if let Some(px) = coverage.get_mut(i) {
-                *px = (a.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-            }
-        });
-        Glyph {
-            xmin: x0 as i32,
-            ymax: y1 as i32,
-            width: w,
-            height: h,
-            advance,
-            coverage,
-        }
+        raster(&self.font, &self.outlines, gid, size)
     }
 
     fn glyph(&mut self, c: char, size: f32) -> &Glyph {
@@ -260,7 +391,17 @@ impl<'a> Font<'a> {
 
     /// Width of `text` at `size` pixels.
     pub fn measure(&mut self, text: &str, size: f32) -> i32 {
-        let pen: f32 = text.chars().map(|c| self.glyph(c, size).advance).sum();
+        let mut pen = 0.0;
+        for (deva, run) in runs(text) {
+            match self.joined.as_mut().filter(|_| deva) {
+                Some(j) => pen += j.shape(run, size).width,
+                None => {
+                    for c in run.chars() {
+                        pen += self.glyph(c, size).advance;
+                    }
+                }
+            }
+        }
         (pen + 0.5) as i32
     }
 
@@ -281,26 +422,21 @@ impl<'a> Font<'a> {
             return x + self.measure(text, size);
         };
         let mut pen = x as f32;
-        for c in text.chars() {
-            let stride = buf.stride as usize;
-            let g = self.glyph(c, size);
-            let gx = (pen + 0.5) as i32 + g.xmin;
-            let gy = y - g.ymax;
-            let area = Rect::new(gx, gy, g.width as i32, g.height as i32);
-            if let Some(r) = area.intersect(&clip) {
-                for py in r.y..r.bottom() {
-                    let src = &g.coverage[(py - gy) as usize * g.width..];
-                    let row = py as usize * stride;
-                    for px in r.x..r.right() {
-                        let k = src[(px - gx) as usize];
-                        if k != 0 {
-                            let d = &mut buf.px[row + px as usize];
-                            *d = over(fade(color, boost(k)), *d);
-                        }
-                    }
+        for (deva, run) in runs(text) {
+            if let Some(j) = self.joined.as_mut().filter(|_| deva) {
+                let s = j.shape(run, size);
+                for (id, dx, dy) in s.glyphs {
+                    let g = j.glyph(id, size);
+                    blit(buf, g, pen + dx, y - floor(dy + 0.5) as i32, color, clip);
                 }
+                pen += s.width;
+                continue;
             }
-            pen += g.advance;
+            for c in run.chars() {
+                let g = self.glyph(c, size);
+                blit(buf, g, pen, y, color, clip);
+                pen += g.advance;
+            }
         }
         (pen + 0.5) as i32
     }
@@ -421,5 +557,24 @@ mod tests {
             all,
         );
         f.draw(&mut b, (5, 5), "", 0.0, 0xFFFF_FFFF, all);
+    }
+
+    #[test]
+    fn devanagari_letters_join() {
+        static DEVA: &[u8] = include_bytes!("../../fonts/NotoSansDevanagari-Regular.ttf");
+        assert_eq!(
+            runs("a मराठी b"),
+            vec![(false, "a "), (true, "मराठी"), (false, " b")]
+        );
+        let mut f = Font::from_bytes(SANS)
+            .expect("font parses")
+            .with_devanagari(DEVA);
+        let latin = f.measure("abc", 16.0);
+        assert!(f.measure("abc मराठी", 16.0) > latin);
+        let j = f.joined.as_mut().expect("Devanagari font");
+        // One joined letter from three characters, and no missing glyphs.
+        let k = j.shape("क्ष", 16.0);
+        assert_eq!(k.glyphs.len(), 1);
+        assert!(k.glyphs.iter().all(|g| g.0 != 0));
     }
 }

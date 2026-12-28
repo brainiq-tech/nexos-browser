@@ -372,7 +372,7 @@ impl Ui {
         self.refresh_tab_search();
     }
 
-    fn refresh_tab_search(&mut self) {
+    pub(crate) fn refresh_tab_search(&mut self) {
         let private = self.tabs.active().is_some_and(|t| t.private);
         let found: Vec<Found> = self
             .tabs
@@ -513,6 +513,11 @@ impl Ui {
             return;
         }
         self.edit(ev, ctrl);
+        self.group_named();
+    }
+
+    /// Gives the group the name typed in its editor.
+    pub(crate) fn group_named(&mut self) {
         self.chrome.focus = Focus::GroupName;
         let name: String = self.chrome.group_name.text.chars().take(40).collect();
         if let Some(g) = self.chrome.group_editor.map(|e| e.group)

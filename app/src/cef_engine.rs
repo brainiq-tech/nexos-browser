@@ -156,6 +156,12 @@ fn copy_frame(f: &mut PageFrame, src: &[u32], width: i32, height: i32, dirty: Op
     f.pixels.extend_from_slice(src);
 }
 
+/// "No range" to Chromium: put the text at the cursor.
+const NO_RANGE: Range = Range {
+    from: u32::MAX,
+    to: u32::MAX,
+};
+
 /// Chromium's pointer shape as ours.
 fn pointer(t: CursorType) -> Pointer {
     const MAP: &[(CursorType, Pointer)] = &[
@@ -239,6 +245,18 @@ wrap_render_handler! {
                 return 1;
             }
             0
+        }
+
+        fn on_ime_composition_range_changed(
+            &self,
+            _browser: Option<&mut Browser>,
+            _selected_range: Option<&Range>,
+            character_bounds: Option<&[Rect]>,
+        ) {
+            if let Some(r) = character_bounds.and_then(|b| b.last()) {
+                let px = |v: i32| (v as f32 * self.h.scale).round() as i32;
+                self.h.push(Event::Caret(self.h.id, px(r.x), px(r.y), px(r.height)));
+            }
         }
 
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
@@ -1475,6 +1493,27 @@ impl Engine for CefEngine {
                     };
                     h.send_key_event(Some(&ev));
                 }
+            }
+            Input::Compose { text, cursor } => {
+                let n = text.encode_utf16().count() as u32;
+                let line = CompositionUnderline {
+                    size: std::mem::size_of::<sys::cef_composition_underline_t>(),
+                    range: Range { from: 0, to: n },
+                    color: 0xFF00_0000,
+                    ..Default::default()
+                };
+                h.ime_set_composition(
+                    Some(&CefString::from(text.as_str())),
+                    Some(&[line]),
+                    Some(&NO_RANGE),
+                    Some(&Range {
+                        from: cursor.min(n),
+                        to: cursor.min(n),
+                    }),
+                );
+            }
+            Input::Commit(text) => {
+                h.ime_commit_text(Some(&CefString::from(text.as_str())), Some(&NO_RANGE), 0);
             }
             Input::Focus(on) => h.set_focus(i32::from(on)),
         }

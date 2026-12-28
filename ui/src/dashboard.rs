@@ -14,6 +14,9 @@ use crate::{Chrome, Fonts, Hit};
 pub struct Dashboard {
     /// The site (`bbc.com`); empty on the start page.
     pub site: String,
+    /// Without a site: what the page is ("The start page (…)"), and a note.
+    pub place: &'static str,
+    pub note: &'static str,
     pub blocked_here: u64,
     /// The companies whose requests were blocked here, most first.
     pub from: Vec<(String, u64)>,
@@ -32,14 +35,26 @@ pub(crate) struct DashLayout {
     pub card: Rect,
     pub close: Rect,
     pub toggle: Rect,
+    /// The line with the totals.
+    pub total: i32,
     /// "Ad got through", "Site broken", "AdShield settings".
     pub links: [Rect; 3],
 }
 
-pub(crate) fn layout(c: &Chrome) -> DashLayout {
+/// The card is as tall as what it shows (or as the window allows).
+pub(crate) fn layout(c: &Chrome, d: &Dashboard) -> DashLayout {
     let t = c.toolbar();
     let w = c.px(400);
-    let h = c.px(600).min(c.height - t.privacy.bottom() - c.px(20));
+    let from = if d.from.is_empty() || d.allowed {
+        0
+    } else {
+        32 + 24 * d.from.len().min(5) as i32
+    };
+    // The head and the number, who was blocked, the connection, the
+    // protections, and the foot (with the per-site switch, if any).
+    let foot = if d.site.is_empty() { 88 } else { 140 };
+    let need = 134 + from + 42 + 26 * d.protections.len() as i32 + foot;
+    let h = c.px(need).min(c.height - t.privacy.bottom() - c.px(20));
     let x = (t.privacy.right() - w).max(c.px(8));
     let card = Rect::new(x, t.privacy.bottom() + c.px(8), w, h);
     let close = Rect::new(
@@ -54,6 +69,11 @@ pub(crate) fn layout(c: &Chrome) -> DashLayout {
         card.w - c.px(40),
         c.px(44),
     );
+    let total = if d.site.is_empty() {
+        card.bottom() - c.px(76)
+    } else {
+        toggle.y - c.px(28)
+    };
     let lw = (card.w - c.px(40)) / 3;
     let ly = card.bottom() - c.px(46);
     let links = [0, 1, 2].map(|i| Rect::new(card.x + c.px(20) + i * lw, ly, lw, c.px(32)));
@@ -61,12 +81,13 @@ pub(crate) fn layout(c: &Chrome) -> DashLayout {
         card,
         close,
         toggle,
+        total,
         links,
     }
 }
 
 pub(crate) fn hit(c: &Chrome, d: &Dashboard, x: i32, y: i32) -> Option<Hit> {
-    let l = layout(c);
+    let l = layout(c, d);
     if !l.card.contains(x, y) {
         return None;
     }
@@ -89,7 +110,7 @@ pub(crate) fn hit(c: &Chrome, d: &Dashboard, x: i32, y: i32) -> Option<Hit> {
 }
 
 pub(crate) fn paint(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, d: &Dashboard, clip: Rect) {
-    let l = layout(c);
+    let l = layout(c, d);
     let r = l.card;
     let rad = c.px(16) as f32;
     nexos_paint::fx::glow(b, r, rad, c.px(18) as f32, alpha(0xFF00_0000, 140), clip);
@@ -139,7 +160,7 @@ pub(crate) fn paint(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, d: &Dashb
         clip,
     );
     let site = if d.site.is_empty() {
-        String::from("The start page (kept on this computer)")
+        String::from(d.place)
     } else {
         d.site.clone()
     };
@@ -170,7 +191,7 @@ pub(crate) fn paint(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, d: &Dashb
     let note = if d.allowed {
         String::from("Protection is off for this site")
     } else if d.site.is_empty() {
-        String::from("Nothing loads from the network here")
+        String::from(d.note)
     } else {
         String::from("ads and trackers blocked on this site")
     };
@@ -281,7 +302,7 @@ pub(crate) fn paint(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, d: &Dashb
     y += c.px(32);
     // Protections.
     for (name, state, on) in &d.protections {
-        if y + c.px(24) > l.toggle.y - c.px(30) {
+        if y + c.px(24) > l.total {
             break;
         }
         label(
@@ -311,7 +332,7 @@ pub(crate) fn paint(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, d: &Dashb
     label(
         &mut f.sans,
         b,
-        Rect::new(x, l.toggle.y - c.px(28), w, c.px(20)),
+        Rect::new(x, l.total, w, c.px(20)),
         &total,
         c.fs(11.5),
         MUTED,
