@@ -38,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use cef::{CefString, ImplCommandLine, args::Args};
 use chrono::{Datelike, Local, TimeZone, Timelike};
-use nexb_core::engine::{Button, Engine, Event, Input, Mods, ViewId};
+use nexb_core::engine::{Button, Engine, Event, Input, Mods, Pointer, ViewId};
 use nexb_core::omnibox;
 use nexb_core::store::{self, Store};
 use nexb_core::tabs::{Tab, Tabs};
@@ -116,6 +116,15 @@ struct Ui {
     window: Rc<Window>,
     surface: softbuffer::Surface<Rc<Window>, Rc<Window>>,
     canvas: Vec<u32>,
+    /// The page's pixels changed, but nothing of ours did.
+    page_dirty: bool,
+    /// In the last full drawing, nothing of ours covered the page.
+    page_clear: bool,
+    page_pointer: Pointer,
+    /// Since when the pointer rests on what it's over, and whether its
+    /// tooltip was already shown (or isn't wanted).
+    hover_at: Instant,
+    tip_done: bool,
     chrome: Chrome,
     fonts: Fonts,
     tabs: Tabs,
@@ -292,6 +301,9 @@ impl Ui {
     }
 
     fn activate(&mut self, i: usize) {
+        self.chrome.link.clear();
+        self.chrome.tooltip = None;
+        self.page_pointer = Pointer::Default;
         // The right-hand page of a split can't also be the left one.
         if self.split.is_some() && self.tabs.all().get(i).map(|t| t.view) == self.split {
             self.end_split();
@@ -580,6 +592,12 @@ impl Ui {
         if self.canvas.len() != (w * h) as usize {
             return;
         }
+        // Only the page changed, and nothing of ours is over it: its pixels
+        // are enough (scrolling, videos).
+        if self.page_dirty && !self.dirty && self.page_clear && self.blit_page() {
+            self.show_canvas();
+            return;
+        }
         let url = self
             .tabs
             .active()
@@ -602,15 +620,7 @@ impl Ui {
             for y in page.y..page.bottom() {
                 self.canvas[(y as u32 * w + page.x as u32) as usize..][..page.w as usize].fill(bg);
             }
-            if let Some(f) = self.active_view().and_then(|v| self.engine.frame(v)) {
-                let cw = (f.width as i32).min(page.w);
-                let ch = (f.height as i32).min(page.h);
-                for y in 0..ch {
-                    let src = &f.pixels[(y as u32 * f.width) as usize..][..cw as usize];
-                    let at = ((page.y + y) as u32 * w + page.x as u32) as usize;
-                    self.canvas[at..at + cw as usize].copy_from_slice(src);
-                }
-            }
+            self.blit_page();
         }
         if let (Some(v), Some(r)) = (self.split, self.chrome.split_rect()) {
             for y in r.y..r.bottom() {
@@ -626,6 +636,9 @@ impl Ui {
                     self.canvas[at..at + cw as usize].copy_from_slice(src);
                 }
             }
+            if let Some(p) = self.engine.popup(v) {
+                blit_popup(&mut self.canvas, w, r, p);
+            }
         }
         let mut b = Buffer {
             px: &mut self.canvas,
@@ -635,6 +648,55 @@ impl Ui {
         };
         self.chrome
             .paint(&mut b, &mut self.fonts, &self.tabs, on_home);
+        self.page_clear = !on_home && self.split.is_none() && self.page_untouched();
+        self.show_canvas();
+    }
+
+    /// Copies the shown page's pixels, and its open drop-down list, to the
+    /// canvas. False if the page doesn't fill its place (being resized).
+    fn blit_page(&mut self) -> bool {
+        let w = self.chrome.width as u32;
+        let page = self.chrome.page_rect();
+        let Some(v) = self.active_view() else {
+            return false;
+        };
+        let Some(f) = self.engine.frame(v) else {
+            return false;
+        };
+        let cw = (f.width as i32).min(page.w);
+        let ch = (f.height as i32).min(page.h);
+        for y in 0..ch {
+            let src = &f.pixels[(y as u32 * f.width) as usize..][..cw as usize];
+            let at = ((page.y + y) as u32 * w + page.x as u32) as usize;
+            self.canvas[at..at + cw as usize].copy_from_slice(src);
+        }
+        let full = cw == page.w && ch == page.h;
+        if let Some(p) = self.engine.popup(v) {
+            blit_popup(&mut self.canvas, w, page, p);
+        }
+        full
+    }
+
+    /// The canvas shows the page exactly: no menu, dialog or message of
+    /// ours (or drop-down list of the page's) is over it.
+    fn page_untouched(&self) -> bool {
+        let w = self.chrome.width as usize;
+        let page = self.chrome.page_rect();
+        let Some(f) = self.active_view().and_then(|v| self.engine.frame(v)) else {
+            return false;
+        };
+        page.w > 0
+            && f.width as i32 >= page.w
+            && f.height as i32 >= page.h
+            && (0..page.h).all(|y| {
+                let at = (page.y + y) as usize * w + page.x as usize;
+                let src = &f.pixels[y as usize * f.width as usize..][..page.w as usize];
+                self.canvas[at..at + page.w as usize] == *src
+            })
+    }
+
+    /// Puts the canvas on the screen.
+    fn show_canvas(&mut self) {
         if let Ok(mut out) = self.surface.buffer_mut() {
             let n = out.len().min(self.canvas.len());
             for (o, p) in out[..n].iter_mut().zip(&self.canvas[..n]) {
@@ -644,6 +706,52 @@ impl Ui {
             let _ = out.present();
         }
         self.dirty = false;
+        self.page_dirty = false;
+    }
+
+    /// The pointer's shape, for what's under it.
+    fn update_pointer(&mut self) {
+        let (x, y) = self.cursor;
+        let hit = self.chrome.hit(&self.tabs, self.on_home(), x, y);
+        let p = match hit {
+            _ if self.page_drag => self.page_pointer,
+            Some(Hit::Page(..) | Hit::SplitPage(..))
+                if !self.on_home() || matches!(hit, Some(Hit::SplitPage(..))) =>
+            {
+                self.page_pointer
+            }
+            Some(h) if h.is_text() => Pointer::Text,
+            _ => Pointer::Default,
+        };
+        self.window.set_cursor_visible(p != Pointer::Hidden);
+        self.window.set_cursor(cursor_icon(p));
+    }
+
+    /// Shows a button's tooltip once the pointer has rested on it.
+    fn tip_tick(&mut self) {
+        if self.chrome.tooltip.is_none()
+            && self.hover_at.elapsed() > Duration::from_millis(600)
+            && self.chrome.pressed.is_none()
+            && !self.tip_done
+            && let Some(t) = self.chrome.hover.and_then(Hit::tip)
+        {
+            self.tip_done = true;
+            self.chrome.tooltip = Some((t.to_string(), self.cursor.0, self.cursor.1));
+            self.dirty = true;
+        }
+    }
+
+    /// Hides the tooltip (a click, a scroll, a key).
+    fn hide_tip(&mut self) {
+        self.tip_done = true;
+        if self.chrome.tooltip.take().is_some() {
+            self.dirty = true;
+        }
+    }
+
+    /// The view is one of those shown.
+    fn shown(&self, v: ViewId) -> bool {
+        Some(v) == self.active_view() || Some(v) == self.split
     }
 
     fn handle_engine(&mut self) {
@@ -669,7 +777,31 @@ impl Ui {
         for e in self.engine.pump() {
             match e {
                 Event::Painted(v) => {
-                    if (Some(v) == self.active_view() && !self.on_home()) || Some(v) == self.split {
+                    if Some(v) == self.split {
+                        self.dirty = true;
+                    } else if Some(v) == self.active_view() && !self.on_home() {
+                        self.page_dirty = true;
+                        if self.engine.popup(v).is_some() {
+                            self.dirty = true;
+                        }
+                    }
+                }
+                Event::Pointer(v, p) => {
+                    if self.shown(v) {
+                        self.page_pointer = p;
+                        self.update_pointer();
+                    }
+                }
+                Event::Tooltip(v, t) => {
+                    if self.shown(v) {
+                        let (x, y) = self.cursor;
+                        self.chrome.tooltip = (!t.is_empty()).then_some((t, x, y));
+                        self.dirty = true;
+                    }
+                }
+                Event::Link(v, t) => {
+                    if self.shown(v) && self.chrome.link != t {
+                        self.chrome.link = t;
                         self.dirty = true;
                     }
                 }
@@ -1496,12 +1628,10 @@ impl Ui {
             }
             Hit::Bookmark => self.toggle_bookmark(),
             Hit::Assistant => {
-                self.chrome.panel = !self.chrome.panel;
-                self.resize_page();
+                self.show_panel(!self.chrome.panel);
             }
             Hit::PanelClose => {
-                self.chrome.panel = false;
-                self.resize_page();
+                self.show_panel(false);
             }
             Hit::PanelAction(i) => self.assistant_action(i),
             Hit::PanelClear => {
@@ -2202,6 +2332,55 @@ impl Ui {
     }
 }
 
+/// Draws a page's drop-down list over the page at `r`.
+fn blit_popup(
+    canvas: &mut [u32],
+    w: u32,
+    r: nexos_paint::geom::Rect,
+    (x, y, f): (i32, i32, &nexb_core::engine::Frame),
+) {
+    let (x0, x1) = (x.max(0), (x + f.width as i32).min(r.w));
+    if x1 <= x0 {
+        return;
+    }
+    for py in y.max(0)..(y + f.height as i32).min(r.h) {
+        let from = (py - y) as usize * f.width as usize + (x0 - x) as usize;
+        let at = (r.y + py) as usize * w as usize + (r.x + x0) as usize;
+        let n = (x1 - x0) as usize;
+        canvas[at..at + n].copy_from_slice(&f.pixels[from..from + n]);
+    }
+}
+
+/// The window library's pointer for a page's.
+fn cursor_icon(p: Pointer) -> CursorIcon {
+    match p {
+        Pointer::Default | Pointer::Hidden => CursorIcon::Default,
+        Pointer::Hand => CursorIcon::Pointer,
+        Pointer::Text => CursorIcon::Text,
+        Pointer::VerticalText => CursorIcon::VerticalText,
+        Pointer::Cross => CursorIcon::Crosshair,
+        Pointer::Wait => CursorIcon::Wait,
+        Pointer::Progress => CursorIcon::Progress,
+        Pointer::Help => CursorIcon::Help,
+        Pointer::Move => CursorIcon::Move,
+        Pointer::Grab => CursorIcon::Grab,
+        Pointer::Grabbing => CursorIcon::Grabbing,
+        Pointer::NotAllowed => CursorIcon::NotAllowed,
+        Pointer::Copy => CursorIcon::Copy,
+        Pointer::Alias => CursorIcon::Alias,
+        Pointer::Cell => CursorIcon::Cell,
+        Pointer::ContextMenu => CursorIcon::ContextMenu,
+        Pointer::ZoomIn => CursorIcon::ZoomIn,
+        Pointer::ZoomOut => CursorIcon::ZoomOut,
+        Pointer::ColResize => CursorIcon::ColResize,
+        Pointer::RowResize => CursorIcon::RowResize,
+        Pointer::EwResize => CursorIcon::EwResize,
+        Pointer::NsResize => CursorIcon::NsResize,
+        Pointer::NeswResize => CursorIcon::NeswResize,
+        Pointer::NwseResize => CursorIcon::NwseResize,
+    }
+}
+
 /// What all windows share (one copy each).
 #[derive(Clone)]
 struct Common {
@@ -2238,7 +2417,7 @@ fn make_ui(el: &ActiveEventLoop, common: Option<Common>, start_tabs: Vec<(String
     let name = first_name();
     let mut chrome = Chrome {
         scale,
-        panel: true,
+        panel: false,
         // macOS's window buttons (NEXB_MAC_STYLE shows them anywhere).
         mac_style: cfg!(target_os = "macos") || std::env::var_os("NEXB_MAC_STYLE").is_some(),
         profile: name.clone(),
@@ -2281,6 +2460,11 @@ fn make_ui(el: &ActiveEventLoop, common: Option<Common>, start_tabs: Vec<(String
         window,
         surface,
         canvas: Vec::new(),
+        page_dirty: false,
+        page_clear: false,
+        page_pointer: Pointer::Default,
+        hover_at: Instant::now(),
+        tip_done: false,
         chrome,
         fonts: Fonts::load(),
         tabs: Tabs::default(),
@@ -2351,6 +2535,7 @@ fn make_ui(el: &ActiveEventLoop, common: Option<Common>, start_tabs: Vec<(String
         .find(|(d, _, _)| *d == profile_dir())
         .map(|p| p.1)
         .unwrap_or_else(|| String::from("Personal"));
+    ui.chrome.panel = ui.setting("ui.panel");
     ui.apply_settings();
     if main {
         ui.test_unlock();
@@ -2519,22 +2704,32 @@ impl Ui {
             } => {
                 ui.cursor = (x as i32, y as i32);
                 if ui.addr_move(x as i32) {
+                    ui.dirty = true;
                     ui.window.request_redraw();
                     return;
                 }
                 if ui.tab_press.is_some() {
                     ui.drag_tab(x as i32, y as i32);
                 }
-                let cursor = match ui.edge(x, y) {
-                    Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,
-                    Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
-                    Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => {
-                        CursorIcon::NwseResize
+                let edge = match ui.edge(x, y) {
+                    Some(ResizeDirection::East | ResizeDirection::West) => {
+                        Some(CursorIcon::EwResize)
                     }
-                    Some(_) => CursorIcon::NeswResize,
-                    None => CursorIcon::Default,
+                    Some(ResizeDirection::North | ResizeDirection::South) => {
+                        Some(CursorIcon::NsResize)
+                    }
+                    Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => {
+                        Some(CursorIcon::NwseResize)
+                    }
+                    Some(_) => Some(CursorIcon::NeswResize),
+                    None => None,
                 };
-                ui.window.set_cursor(cursor);
+                if let Some(icon) = edge {
+                    ui.window.set_cursor_visible(true);
+                    ui.window.set_cursor(icon);
+                } else {
+                    ui.update_pointer();
+                }
                 let on_home = ui.on_home();
                 let hit = ui.chrome.hit(&ui.tabs, on_home, x as i32, y as i32);
                 // A drag stays with the page it started on.
@@ -2558,6 +2753,12 @@ impl Ui {
                 }
                 let hover = hit.filter(|h| !matches!(h, Hit::Page(..) | Hit::SplitPage(..)));
                 if hover != ui.chrome.hover {
+                    ui.hide_tip();
+                    ui.tip_done = false;
+                    ui.hover_at = Instant::now();
+                    if !over {
+                        ui.chrome.link.clear();
+                    }
                     ui.chrome.hover = hover;
                     ui.dirty = true;
                 }
@@ -2567,9 +2768,12 @@ impl Ui {
                     ui.engine.input(v, Input::Leave);
                 }
                 ui.chrome.hover = None;
+                ui.chrome.tooltip = None;
+                ui.chrome.link.clear();
                 ui.dirty = true;
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                ui.hide_tip();
                 let b = match button {
                     MouseButton::Left => Button::Left,
                     MouseButton::Middle => Button::Middle,
@@ -2698,6 +2902,7 @@ impl Ui {
                 ui.dirty = true;
             }
             WindowEvent::MouseWheel { delta, .. } => {
+                ui.hide_tip();
                 let (dx, dy) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => ((x * 120.0) as i32, (y * 120.0) as i32),
                     MouseScrollDelta::PixelDelta(p) => (p.x as i32, p.y as i32),
@@ -2784,8 +2989,9 @@ impl Ui {
             ui.poll_import();
             ui.poll_vault();
             ui.autolock_tick();
+            ui.tip_tick();
             ui.check_snapshot(el);
-            if ui.dirty {
+            if ui.dirty || ui.page_dirty {
                 ui.window.request_redraw();
             }
         }

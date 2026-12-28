@@ -318,6 +318,46 @@ pub enum Hit {
     PwCheck,
 }
 
+impl Hit {
+    /// What a button without a label does (its tooltip).
+    pub fn tip(self) -> Option<&'static str> {
+        Some(match self {
+            Hit::NewTab => "New tab",
+            Hit::NewPrivateTab => "New private tab",
+            Hit::Split => "Split view",
+            Hit::Back => "Back",
+            Hit::Forward => "Forward",
+            Hit::Reload => "Reload or stop",
+            Hit::Home => "Home",
+            Hit::Bookmark => "Bookmark this page",
+            Hit::Reader => "Reader view",
+            Hit::Downloads => "Downloads",
+            Hit::Extensions => "Extensions",
+            Hit::Privacy => "Privacy protection",
+            Hit::Settings => "Settings menu",
+            Hit::PanelClose => "Close NexOS AI",
+            Hit::HideStrip | Hit::HideStatus => "Hide this bar",
+            Hit::ZoomReset => "Reset zoom",
+            _ => return None,
+        })
+    }
+
+    /// Text fields show the text pointer.
+    pub fn is_text(self) -> bool {
+        matches!(
+            self,
+            Hit::Address
+                | Hit::HomeSearch
+                | Hit::PanelInput
+                | Hit::HistorySearch
+                | Hit::FindField
+                | Hit::DialogField
+                | Hit::MasterField(_)
+                | Hit::SettingField(_)
+        )
+    }
+}
+
 /// One message in the NexOS AI conversation.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ChatMsg {
@@ -376,6 +416,10 @@ pub struct Chrome {
     pub reader: Option<Reader>,
     /// A transient message in the status bar.
     pub status: String,
+    /// Where the link under the pointer goes.
+    pub link: String,
+    /// A tooltip: its text, and where the pointer was.
+    pub tooltip: Option<(String, i32, i32)>,
     /// The page is secure (HTTPS, certificate verified by Chromium).
     pub secure: bool,
     /// Who the certificate was issued to (`example.com`).
@@ -1182,6 +1226,8 @@ impl Chrome {
             let ws = self.weather_set;
             welcome::paint(self, b, fonts, clip, &w, ws);
         }
+        let clip = b.bounds();
+        draw::paint_tooltip(self, b, fonts, clip);
     }
 }
 

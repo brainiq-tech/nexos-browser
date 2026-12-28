@@ -14,7 +14,8 @@ use crate::{ASSISTANT_ACTIONS, Chrome, Favicon, Focus, Fonts, Hit};
 
 pub(crate) const BG_TOP: u32 = hex(0x0e1433);
 pub(crate) const BG: u32 = hex(0x0a0f26);
-pub(crate) const LINE: u32 = 0x24ff_ffff;
+/// Outlines: white at 14 % (premultiplied, as every colour here is).
+pub(crate) const LINE: u32 = 0x2424_2424;
 /// Divider lines (opaque: `fill` replaces pixels).
 pub(crate) const RULE: u32 = hex(0x222a4c);
 pub(crate) const TEXT: u32 = hex(0xeceffc);
@@ -1334,10 +1335,15 @@ fn paint_status(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, tabs: &Tabs, 
     if s.h > 0 {
         paint_status_bar(c, b, f, tabs, clip);
     }
-    if !c.status.is_empty() {
-        // A transient message floats just above the status bar (or the
-        // window's bottom, with the bar closed).
-        let msg = c.status.clone();
+    if !c.status.is_empty() || !c.link.is_empty() {
+        // A transient message, or where the link under the pointer goes,
+        // floats just above the status bar (or the window's bottom, with
+        // the bar closed).
+        let msg = if c.status.is_empty() {
+            fit(&mut f.sans, &c.link, c.fs(12.5), s.w / 2)
+        } else {
+            c.status.clone()
+        };
         let mw = (f.sans.measure(&msg, c.fs(12.5)) + c.px(28)).min(s.w - c.px(40));
         let r = Rect::new(c.px(16), s.y - c.px(40), mw, c.px(30));
         rrect_fill(b, r, c.px(8) as f32, hex(0x1a2350), clip);
@@ -1350,6 +1356,43 @@ fn paint_status(c: &mut Chrome, b: &mut Buffer<'_>, f: &mut Fonts, tabs: &Tabs, 
             c.fs(12.5),
             TEXT,
         );
+    }
+}
+
+/// The tooltip, under the pointer, kept inside the window.
+pub(crate) fn paint_tooltip(c: &Chrome, b: &mut Buffer<'_>, f: &mut Fonts, clip: Rect) {
+    let Some((text, x, y)) = &c.tooltip else {
+        return;
+    };
+    let size = c.fs(12.0);
+    let line = c.px(18);
+    let rows = wrap(&mut f.sans, text, size, c.px(320));
+    let rows = &rows[..rows.len().min(6)];
+    let tw = rows.iter().map(|r| f.sans.measure(r, size)).max();
+    let w = tw.unwrap_or(0) + c.px(20);
+    let h = line * rows.len() as i32 + c.px(10);
+    let below = y + c.px(22);
+    let r = Rect::new(
+        (*x).min(c.width - w - c.px(6)).max(c.px(6)),
+        if below + h > c.height {
+            y - h - c.px(8)
+        } else {
+            below
+        },
+        w,
+        h,
+    );
+    let rad = c.px(6) as f32;
+    rrect_fill(b, r, rad, hex(0x1a2350), clip);
+    rrect_stroke(b, r, rad, 1.0, |_, _| LINE, clip);
+    for (i, row) in rows.iter().enumerate() {
+        let at = Rect::new(
+            r.x + c.px(10),
+            r.y + c.px(5) + line * i as i32,
+            w - c.px(20) + 1,
+            line,
+        );
+        label(&mut f.sans, b, at, row, size, TEXT);
     }
 }
 

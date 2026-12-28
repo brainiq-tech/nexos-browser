@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use cef::*;
 use nexb_core::engine::{
     Button, Connection, DialogKind, DownloadCmd, EditCmd, Engine, EnginePrivacy, Event, FileAsk,
-    Frame as PageFrame, Input, Mods, PageMenu, Secret, ViewId,
+    Frame as PageFrame, Input, Mods, PageMenu, Pointer, Secret, ViewId,
 };
 
 // The privacy engine's switches and counts. Cookie checks run on Chromium's
@@ -76,6 +76,10 @@ struct ViewState {
     width: i32,
     height: i32,
     frame: PageFrame,
+    /// The page's open drop-down list (`<select>`): its place in
+    /// device-independent pixels, and its pixels once painted.
+    popup: Option<(i32, i32)>,
+    popup_frame: PageFrame,
     events: Vec<Event>,
     /// Favicon addresses to fetch (on the next pump).
     favicons: Vec<String>,
@@ -132,6 +136,77 @@ impl ViewHandler {
     }
 }
 
+/// Copies a painted frame; only the changed parts when the size is the same.
+fn copy_frame(f: &mut PageFrame, src: &[u32], width: i32, height: i32, dirty: Option<&[Rect]>) {
+    let same = f.width == width as u32 && f.height == height as u32 && f.pixels.len() == src.len();
+    if let (true, Some(rects)) = (same, dirty.filter(|r| !r.is_empty())) {
+        for r in rects {
+            let (x0, x1) = (r.x.clamp(0, width), (r.x + r.width).clamp(0, width));
+            for y in r.y.max(0)..(r.y + r.height).min(height) {
+                let row = y as usize * width as usize;
+                let at = row + x0 as usize..row + x1.max(x0) as usize;
+                f.pixels[at.clone()].copy_from_slice(&src[at]);
+            }
+        }
+        return;
+    }
+    f.width = width as u32;
+    f.height = height as u32;
+    f.pixels.clear();
+    f.pixels.extend_from_slice(src);
+}
+
+/// Chromium's pointer shape as ours.
+fn pointer(t: CursorType) -> Pointer {
+    const MAP: &[(CursorType, Pointer)] = &[
+        (CursorType::HAND, Pointer::Hand),
+        (CursorType::IBEAM, Pointer::Text),
+        (CursorType::VERTICALTEXT, Pointer::VerticalText),
+        (CursorType::CROSS, Pointer::Cross),
+        (CursorType::WAIT, Pointer::Wait),
+        (CursorType::PROGRESS, Pointer::Progress),
+        (CursorType::HELP, Pointer::Help),
+        (CursorType::MOVE, Pointer::Move),
+        (CursorType::GRAB, Pointer::Grab),
+        (CursorType::GRABBING, Pointer::Grabbing),
+        (CursorType::NOTALLOWED, Pointer::NotAllowed),
+        (CursorType::NODROP, Pointer::NotAllowed),
+        (CursorType::COPY, Pointer::Copy),
+        (CursorType::ALIAS, Pointer::Alias),
+        (CursorType::CELL, Pointer::Cell),
+        (CursorType::CONTEXTMENU, Pointer::ContextMenu),
+        (CursorType::ZOOMIN, Pointer::ZoomIn),
+        (CursorType::ZOOMOUT, Pointer::ZoomOut),
+        (CursorType::COLUMNRESIZE, Pointer::ColResize),
+        (CursorType::ROWRESIZE, Pointer::RowResize),
+        (CursorType::EASTRESIZE, Pointer::EwResize),
+        (CursorType::WESTRESIZE, Pointer::EwResize),
+        (CursorType::EASTWESTRESIZE, Pointer::EwResize),
+        (CursorType::NORTHRESIZE, Pointer::NsResize),
+        (CursorType::SOUTHRESIZE, Pointer::NsResize),
+        (CursorType::NORTHSOUTHRESIZE, Pointer::NsResize),
+        (CursorType::NORTHEASTRESIZE, Pointer::NeswResize),
+        (CursorType::SOUTHWESTRESIZE, Pointer::NeswResize),
+        (CursorType::NORTHEASTSOUTHWESTRESIZE, Pointer::NeswResize),
+        (CursorType::NORTHWESTRESIZE, Pointer::NwseResize),
+        (CursorType::SOUTHEASTRESIZE, Pointer::NwseResize),
+        (CursorType::NORTHWESTSOUTHEASTRESIZE, Pointer::NwseResize),
+        (CursorType::NONE, Pointer::Hidden),
+    ];
+    MAP.iter()
+        .find(|(c, _)| *c == t)
+        .map_or(Pointer::Default, |(_, p)| *p)
+}
+
+/// CEF's own cursor type, which differs per system (unused: the window
+/// library draws the pointer).
+#[cfg(target_os = "windows")]
+type NativeCursor = CursorHandle;
+#[cfg(target_os = "macos")]
+type NativeCursor = *mut u8;
+#[cfg(target_os = "linux")]
+type NativeCursor = ::std::os::raw::c_ulong;
+
 wrap_render_handler! {
     struct NexRenderHandler {
         h: ViewHandler,
@@ -166,16 +241,33 @@ wrap_render_handler! {
             0
         }
 
+        fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
+            {
+                let mut s = self.h.state.borrow_mut();
+                s.popup = None;
+                s.popup_frame = PageFrame::default();
+            }
+            if show == 0 {
+                self.h.push(Event::Painted(self.h.id));
+            }
+        }
+
+        fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
+            if let Some(r) = rect {
+                self.h.state.borrow_mut().popup = Some((r.x, r.y));
+            }
+        }
+
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
+            dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
         ) {
-            if type_ != PaintElementType::default() || buffer.is_null() || width <= 0 || height <= 0 {
+            if buffer.is_null() || width <= 0 || height <= 0 {
                 return;
             }
             let n = width as usize * height as usize;
@@ -184,10 +276,11 @@ wrap_render_handler! {
             let src = unsafe { std::slice::from_raw_parts(buffer.cast::<u32>(), n) };
             {
                 let mut s = self.h.state.borrow_mut();
-                s.frame.width = width as u32;
-                s.frame.height = height as u32;
-                s.frame.pixels.clear();
-                s.frame.pixels.extend_from_slice(src);
+                if type_ == PaintElementType::default() {
+                    copy_frame(&mut s.frame, src, width, height, dirty_rects);
+                } else {
+                    copy_frame(&mut s.popup_frame, src, width, height, None);
+                }
             }
             self.h.push(Event::Painted(self.h.id));
         }
@@ -240,6 +333,32 @@ wrap_display_handler! {
             if let Some(first) = first {
                 self.h.state.borrow_mut().favicons.push(first);
             }
+        }
+
+        fn on_cursor_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            _cursor: NativeCursor,
+            type_: CursorType,
+            _custom_cursor_info: Option<&CursorInfo>,
+        ) -> ::std::os::raw::c_int {
+            self.h.push(Event::Pointer(self.h.id, pointer(type_)));
+            1
+        }
+
+        fn on_tooltip(
+            &self,
+            _browser: Option<&mut Browser>,
+            text: Option<&mut CefString>,
+        ) -> ::std::os::raw::c_int {
+            let t = text.map(|t| t.to_string()).unwrap_or_default();
+            self.h.push(Event::Tooltip(self.h.id, t));
+            1
+        }
+
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            let t = value.map(|t| t.to_string()).unwrap_or_default();
+            self.h.push(Event::Link(self.h.id, t));
         }
 
         // Debugging: the protections' own page messages.
@@ -1779,6 +1898,15 @@ impl Engine for CefEngine {
         // on this thread during do_message_loop_work), never while the
         // returned reference, which borrows `self`, is alive.
         Some(unsafe { &(*ptr).frame })
+    }
+
+    fn popup(&self, view: ViewId) -> Option<(i32, i32, &PageFrame)> {
+        let ptr = self.views.get(&view)?.state.as_ptr();
+        // SAFETY: as in `frame`.
+        let s = unsafe { &*ptr };
+        let (x, y) = s.popup?;
+        let px = |v: i32| (v as f32 * self.scale).round() as i32;
+        (!s.popup_frame.pixels.is_empty()).then(|| (px(x), px(y), &s.popup_frame))
     }
 }
 

@@ -66,7 +66,19 @@ pub const TOGGLES: [(&str, &str, &str); 7] = [
     ),
 ];
 
-/// Settings keys of [`nexb_ui::pages::TAB_OPTIONS`] (on unless "0").
+/// Settings that are off until chosen, so pages get the room: the privacy
+/// bar, the status bar and the NexOS AI panel. All others are on.
+const OFF_AT_FIRST: [&str; 3] = ["ui.strip", "ui.status", "ui.panel"];
+
+/// A setting's value, saved or not.
+fn setting_on(key: &str, saved: Option<&str>) -> bool {
+    match saved {
+        Some(v) => v != "0",
+        None => !OFF_AT_FIRST.contains(&key),
+    }
+}
+
+/// Settings keys of [`nexb_ui::pages::TAB_OPTIONS`].
 const TAB_KEYS: [&str; 4] = ["ui.strip", "ui.status", "tabs.sleep", "perf.saver"];
 
 /// Where downloads go: the system's Downloads folder.
@@ -206,7 +218,16 @@ fn size(n: i64) -> String {
 
 impl Ui {
     pub(crate) fn setting(&self, key: &str) -> bool {
-        self.prefs.get(key) != Some("0")
+        setting_on(key, self.prefs.get(key))
+    }
+
+    /// Opens or closes the NexOS AI panel, and remembers it.
+    pub(crate) fn show_panel(&mut self, on: bool) {
+        self.prefs.set("ui.panel", if on { "1" } else { "0" });
+        if self.chrome.panel != on {
+            self.chrome.panel = on;
+            self.resize_page();
+        }
     }
 
     /// Applies the saved settings (at start and after a change).
@@ -742,5 +763,20 @@ impl Ui {
             }
         }
         self.dirty = true;
+    }
+}
+
+#[cfg(test)]
+mod setting_tests {
+    use super::setting_on;
+
+    #[test]
+    fn bars_and_panel_start_hidden_and_choices_are_kept() {
+        for key in ["ui.strip", "ui.status", "ui.panel"] {
+            assert!(!setting_on(key, None));
+            assert!(setting_on(key, Some("1")));
+        }
+        assert!(setting_on("privacy.ads", None));
+        assert!(!setting_on("privacy.ads", Some("0")));
     }
 }

@@ -81,6 +81,37 @@ pub enum Input {
     Focus(bool),
 }
 
+/// The pointer's shape over a page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Pointer {
+    #[default]
+    Default,
+    Hand,
+    Text,
+    VerticalText,
+    Cross,
+    Wait,
+    Progress,
+    Help,
+    Move,
+    Grab,
+    Grabbing,
+    NotAllowed,
+    Copy,
+    Alias,
+    Cell,
+    ContextMenu,
+    ZoomIn,
+    ZoomOut,
+    ColResize,
+    RowResize,
+    EwResize,
+    NsResize,
+    NeswResize,
+    NwseResize,
+    Hidden,
+}
+
 /// What a view reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
@@ -95,6 +126,12 @@ pub enum Event {
     },
     /// The view's pixels changed.
     Painted(ViewId),
+    /// The pointer over the page should look like this.
+    Pointer(ViewId, Pointer),
+    /// The page's tooltip under the pointer (empty: none).
+    Tooltip(ViewId, String),
+    /// Where the link under the pointer goes (empty: none).
+    Link(ViewId, String),
     /// The page asked to open a new tab or window (a link with
     /// target=_blank, or a script); `gesture`: right after a click or key.
     Popup {
@@ -310,6 +347,11 @@ pub trait Engine {
     fn pump(&mut self) -> Vec<Event>;
     /// The view's last frame.
     fn frame(&self, view: ViewId) -> Option<&Frame>;
+    /// The page's open drop-down list, drawn over the page: where it is in
+    /// the page's pixels, and its pixels.
+    fn popup(&self, _view: ViewId) -> Option<(i32, i32, &Frame)> {
+        None
+    }
     /// How the view's page was fetched.
     fn connection(&self, view: ViewId) -> Connection;
     /// Applies privacy settings; returns what is really in effect (read

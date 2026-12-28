@@ -97,7 +97,7 @@ Every protection is reported only when it's really in effect: the privacy strip,
   - Ctrl+1 to Ctrl+8 open those tabs, and Ctrl+9 the last.
   - Ctrl+PgUp, Ctrl+PgDn and Ctrl+Tab move between tabs.
   - Middle-click closes a tab.
-- **The privacy bar and the status bar** each have a close button, so the page gets their room. Settings → Tabs and startup brings them back; the shield button still shows everything.
+- **The privacy bar, the status bar and the NexOS AI panel** start hidden, so the page gets their room. The shield button shows the protections, the AI Assistant button opens the panel (it stays as you leave it), and Settings → Tabs and startup shows the bars.
 
 ## Page tools (B-6.2)
 

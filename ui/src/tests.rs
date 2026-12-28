@@ -460,3 +460,36 @@ fn menus_stay_in_the_window_and_take_every_click() {
         Some(Hit::MenuOutside)
     );
 }
+
+#[test]
+fn outlines_are_faint() {
+    // Colours are premultiplied: no channel may exceed the alpha.
+    let a = draw::LINE >> 24;
+    for shift in [0, 8, 16] {
+        assert!((draw::LINE >> shift) & 0xFF <= a);
+    }
+}
+
+#[test]
+fn tooltips_and_links_are_drawn_and_stay_in_the_window() {
+    let draw = |set: &dyn Fn(&mut Chrome)| {
+        let mut c = chrome(1.0);
+        set(&mut c);
+        let mut px = vec![0u32; 1600 * 1000];
+        let mut b = Buffer {
+            px: &mut px,
+            width: 1600,
+            height: 1000,
+            stride: 1600,
+        };
+        c.paint(&mut b, &mut Fonts::load(), &tabs(), true);
+        px
+    };
+    let plain = draw(&|_| ());
+    // In the bottom right corner: moved up and left to fit.
+    let tip = draw(&|c| c.tooltip = Some((String::from("New private tab"), 1598, 998)));
+    assert!(plain[..990 * 1600] != tip[..990 * 1600]);
+    assert!(plain != draw(&|c| c.link = "https://example.com/".repeat(40)));
+    assert_eq!(Hit::Back.tip(), Some("Back"));
+    assert!(Hit::Address.is_text() && !Hit::Back.is_text());
+}
