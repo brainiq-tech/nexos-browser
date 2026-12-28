@@ -16,6 +16,8 @@ mod guardops;
 mod internal;
 mod keys;
 mod llm;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod menubar;
 mod navops;
 mod netlog;
 mod pageops;
@@ -2100,6 +2102,15 @@ impl Ui {
         }
     }
 
+    /// The next tab, or the one before.
+    pub(crate) fn step_tab(&mut self, back: bool) {
+        let before = self.tabs.active_index();
+        self.tabs.cycle(back);
+        let a = self.tabs.active_index();
+        self.tabs.activate(before);
+        self.activate(a);
+    }
+
     fn key(&mut self, ev: &winit::event::KeyEvent, el: &ActiveEventLoop) {
         let down = ev.state == ElementState::Pressed;
         let m = self.mods;
@@ -2219,11 +2230,7 @@ impl Ui {
                 _ => None,
             };
             if let Some(back) = back {
-                let before = self.tabs.active_index();
-                self.tabs.cycle(back);
-                let a = self.tabs.active_index();
-                self.tabs.activate(before);
-                return self.activate(a);
+                return self.step_tab(back);
             }
         }
         if self.chrome.focus != Focus::Page {
@@ -2785,12 +2792,40 @@ impl App {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl App {
+    /// Runs what was chosen in the menu bar, in the window in front, and
+    /// keeps the menus' shortcuts right.
+    fn menus(&mut self, el: &ActiveEventLoop) {
+        for id in macos::menu_commands() {
+            if id == "quit" {
+                for ui in self.uis.iter_mut().filter(|u| u.main) {
+                    ui.save_ad_totals();
+                }
+                el.exit();
+                return;
+            }
+            let i = self.uis.iter().position(|u| u.window.has_focus());
+            if let Some(ui) = self.uis.get_mut(i.unwrap_or(0)) {
+                ui.menu_command(id, el);
+            }
+        }
+        if shortcuts::CHANGED.swap(false, std::sync::atomic::Ordering::Relaxed)
+            && let Some(ui) = self.uis.first()
+        {
+            macos::set_menus(|id| ui.keys_for(id));
+        }
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, el: &ActiveEventLoop) {
         if !self.uis.is_empty() {
             return;
         }
         let ui = make_ui(el, None, Vec::new());
+        #[cfg(target_os = "macos")]
+        macos::set_menus(|id| ui.keys_for(id));
         self.uis.push(ui);
     }
 
@@ -2803,6 +2838,8 @@ impl ApplicationHandler for App {
     }
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        #[cfg(target_os = "macos")]
+        self.menus(el);
         for ui in &mut self.uis {
             ui.tick(el);
         }

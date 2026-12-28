@@ -192,6 +192,7 @@ Upcoming features (see `docs/roadmap.md`; also listed on the Extensions page):
   - Your choices are kept in the profile.
   - Listed but fixed: Ctrl+1–9, Ctrl+Tab, F3, F5, F6, Esc.
 - **Keyboard moving:** F6 moves between the page, the address bar and NexOS AI's box.
+- **On a Mac:** a menu bar (File, Edit, View…) shows the shortcuts, with Cmd for Ctrl. Back and Forward are Cmd+[ and Cmd+], History is Cmd+Y, full screen is Cmd+Shift+F.
 - **New default shortcuts:** Ctrl+H (History), Ctrl+J (Downloads), Ctrl+, (Settings).
 - **Not yet:** moving with Tab through every control of the browser's own pages.
 

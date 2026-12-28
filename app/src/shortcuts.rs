@@ -7,6 +7,20 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use crate::Ui;
 
+/// The other systems' keys, or the Mac's own where those mean something
+/// else there (Cmd+H hides the app, Option+arrows move by words, F11 shows
+/// the desktop).
+const fn on_mac(other: &'static str, mac: &'static str) -> &'static str {
+    if cfg!(target_os = "macos") {
+        mac
+    } else {
+        other
+    }
+}
+
+/// A shortcut was changed: the Mac's menus show the new keys.
+pub static CHANGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// (action, what it does, default keys).
 pub const SHORTCUTS: [(&str, &str, &str); 27] = [
     ("new-tab", "New tab", "Ctrl+T"),
@@ -16,8 +30,8 @@ pub const SHORTCUTS: [(&str, &str, &str); 27] = [
     ("search-tabs", "Search tabs", "Ctrl+Shift+A"),
     ("address", "Go to the address bar", "Ctrl+L"),
     ("reload", "Reload", "Ctrl+R"),
-    ("back", "Back", "Alt+Left"),
-    ("forward", "Forward", "Alt+Right"),
+    ("back", "Back", on_mac("Alt+Left", "Ctrl+[")),
+    ("forward", "Forward", on_mac("Alt+Right", "Ctrl+]")),
     ("find", "Find in page", "Ctrl+F"),
     ("find-next", "Next match", "Ctrl+G"),
     ("find-prev", "Previous match", "Ctrl+Shift+G"),
@@ -28,14 +42,14 @@ pub const SHORTCUTS: [(&str, &str, &str); 27] = [
     ("source", "View page source", "Ctrl+U"),
     ("bookmark", "Bookmark this page", "Ctrl+D"),
     ("reading", "Add to reading list", "Ctrl+Shift+D"),
-    ("history", "History", "Ctrl+H"),
+    ("history", "History", on_mac("Ctrl+H", "Ctrl+Y")),
     ("downloads", "Downloads", "Ctrl+J"),
     ("settings", "Settings", "Ctrl+,"),
     ("assistant", "NexOS AI panel", "Ctrl+Shift+J"),
     ("reader", "Reader view", "Ctrl+Shift+R"),
     ("split", "Split view", "Ctrl+Shift+S"),
     ("passwords", "Unlock passwords", "Ctrl+Shift+P"),
-    ("fullscreen", "Full screen", "F11"),
+    ("fullscreen", "Full screen", on_mac("F11", "Ctrl+Shift+F")),
 ];
 
 /// Shortcuts that can't be changed (shown in the list).
@@ -139,7 +153,7 @@ impl Ui {
         true
     }
 
-    fn run_shortcut(&mut self, id: &str, el: &ActiveEventLoop) {
+    pub(crate) fn run_shortcut(&mut self, id: &str, el: &ActiveEventLoop) {
         match id {
             "new-tab" => self.new_tab(nexb_core::HOME),
             "private-tab" => self.click(Hit::NewPrivateTab, el),
@@ -229,6 +243,7 @@ impl Ui {
             return;
         }
         self.prefs.set(&format!("key.{id}"), keys);
+        CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
         self.message(format!("{what}: {keys}"));
     }
 
@@ -248,6 +263,7 @@ impl Ui {
                 self.chrome.capturing = None;
                 if let Some((id, what, d)) = SHORTCUTS.get(i).copied() {
                     self.prefs.remove(&format!("key.{id}"));
+                    CHANGED.store(true, std::sync::atomic::Ordering::Relaxed);
                     self.message(format!("{what}: back to {d}"));
                 }
                 true
