@@ -17,11 +17,16 @@ rm -rf "$out"
 mkdir -p "$out"
 # Chromium's SUID helper isn't shipped: the sandbox uses user namespaces,
 # allowed for this program by its AppArmor profile.
-for f in nexos-browser libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json \
+cp -a "$rel/nexos-browser" "$out/"
+# CEF's files come from its own folder: where the build copies them
+# depends on the version of Rust.
+cef=$(find "$CEF_PATH" -name libcef.so -printf '%h\n' | head -1)
+[[ -n "$cef" ]] || { echo "libcef.so isn't in $CEF_PATH" >&2; exit 1; }
+for f in libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json \
          icudtl.dat v8_context_snapshot.bin resources.pak chrome_100_percent.pak chrome_200_percent.pak; do
-  if [[ -e "$rel/$f" ]]; then cp -a "$rel/$f" "$out/"; fi
+  cp -a "$cef/$f" "$out/"
 done
-cp -a "$rel/locales" "$out/"
+cp -a "$cef/locales" "$out/"
 strip --strip-unneeded "$out/nexos-browser" "$out/libcef.so" "$out/libvk_swiftshader.so"
 packaging/fetch-lists.sh "$out/filters"
 cp packaging/linux/nexos-browser.png packaging/linux/nexos-browser.desktop packaging/linux/nexos-browser.apparmor "$out/"
