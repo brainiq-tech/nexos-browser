@@ -30,7 +30,7 @@ done
 iconutil -c icns "$set_dir" -o "$out/resources/mac/nexos-browser.icns"
 
 # The .app with CEF's framework and the Helper apps.
-cargo run --release --manifest-path packaging/macos/bundler/Cargo.toml -- \
+cargo run --release --locked --manifest-path packaging/macos/bundler/Cargo.toml -- \
   "$PWD/target/release" "$PWD/$out" "$version"
 mv "$out/nexos-browser.app" "$out/NexOS Browser.app"
 # It's a web browser: it opens http and https links and HTML files (macOS

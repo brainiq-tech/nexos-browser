@@ -7,7 +7,8 @@ use std::sync::{Mutex, RwLock};
 
 use nexb_core::safety::{List, Lists, Threat};
 
-/// (file, address, what it is).
+/// (file, address, what it is). An address ending in `.manifest.txt` is an
+/// index naming the list's parts, beside it.
 pub const SOURCES: [(&str, &str, &str); 2] = [
     (
         "malware-hosts.txt",
@@ -16,10 +17,41 @@ pub const SOURCES: [(&str, &str, &str); 2] = [
     ),
     (
         "phishing-domains.txt",
-        "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE.txt",
+        "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-ACTIVE/phishing-domains-ACTIVE.manifest.txt",
         "Phishing.Database (Mitchell Krog and Nissar Chababy); MIT",
     ),
 ];
+
+/// The addresses of a list's parts, from its index at `url`: plain file
+/// names, each once.
+fn parts(url: &str, index: &str) -> Vec<String> {
+    let dir = url.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut out: Vec<String> = Vec::new();
+    for name in index.lines().map(str::trim) {
+        let plain = name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+        let at = format!("{dir}/{name}");
+        if plain && name.ends_with(".txt") && !out.contains(&at) && out.len() < 20 {
+            out.push(at);
+        }
+    }
+    out
+}
+
+/// Downloads a list (or its index).
+fn download(url: &str) -> Option<String> {
+    let resp = crate::netlog::get(url)
+        .header("User-Agent", "NexOS-Browser/0.1")
+        .call();
+    crate::netlog::own(url, "Dangerous-site lists", resp.is_ok());
+    resp.ok()?
+        .body_mut()
+        .with_config()
+        .limit(64 << 20)
+        .read_to_string()
+        .ok()
+}
 
 static LISTS: RwLock<Option<Lists>> = RwLock::new(None);
 /// Adult sites (asked about in normal tabs).
@@ -169,17 +201,22 @@ pub fn start(profile: PathBuf, shipped: PathBuf) {
         let _ = std::fs::create_dir_all(&mine);
         let mut got = 0;
         for (f, url, _) in SOURCES {
-            let resp = crate::netlog::get(url)
-                .header("User-Agent", "NexOS-Browser/0.1")
-                .call();
-            crate::netlog::own(url, "Dangerous-site lists", resp.is_ok());
-            let text = resp.ok().and_then(|mut r| {
-                r.body_mut()
-                    .with_config()
-                    .limit(64 << 20)
-                    .read_to_string()
-                    .ok()
-            });
+            let text = if url.ends_with(".manifest.txt") {
+                // All the parts, or none.
+                download(url).and_then(|index| {
+                    let parts = parts(url, &index);
+                    (!parts.is_empty())
+                        .then(|| {
+                            parts
+                                .iter()
+                                .map(|p| download(p))
+                                .collect::<Option<Vec<_>>>()
+                        })?
+                        .map(|t| t.join("\n"))
+                })
+            } else {
+                download(url)
+            };
             // A real list, not an error page.
             if let Some(t) = text.filter(|t| t.len() > 1000 && !t.trim_start().starts_with('<')) {
                 let tmp = mine.join(format!("{f}.tmp"));
@@ -204,4 +241,21 @@ pub fn start(profile: PathBuf, shipped: PathBuf) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parts;
+
+    #[test]
+    fn an_index_names_each_part_once_and_only_plain_files() {
+        let got = parts(
+            "https://x.org/list/l.manifest.txt",
+            "l1.txt\nl1.txt\nl2.txt\n../secret.txt\nhttps://evil.example/l.txt\n\nl.adblock\n",
+        );
+        assert_eq!(
+            got,
+            ["https://x.org/list/l1.txt", "https://x.org/list/l2.txt"]
+        );
+    }
 }

@@ -9,6 +9,8 @@ license = "BSD-3-Clause"
 
 [dependencies]
 cef = { version = "=156.3.0", features = ["build-util"] }
+# The same Chromium as the browser's: the app gets this one's framework.
+cef-dll-sys = "=156.3.0"
 semver = "1"
 
 [workspace]
