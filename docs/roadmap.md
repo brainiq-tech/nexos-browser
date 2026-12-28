@@ -50,8 +50,7 @@ Work stopped here to return to NexOS (the OS). Open items, most urgent first:
    cef-rs version, rebuild with `build-cef.sh` (the source in ~/cef-build is
    kept, so it's faster).
 8. **Mobile:** B-7 Android and iPhone browsers, not started.
-9. **Open owner decisions:** rewrite the old commits that name AI tools
-   (needs a backup first); what goes in the public GitHub repository.
+9. **Open owner decision:** what goes in the public GitHub repository.
 10. **Free, planned:** developer tools (parked), the extensions page for
     third-party extensions, the NexOS store (`extension-store-plan.md`).
 
